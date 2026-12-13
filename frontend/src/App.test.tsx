@@ -492,6 +492,42 @@ describe('local Whisper recognition', () => {
     expect(screen.queryByTestId('whisper-down')).not.toBeInTheDocument()
   })
 
+  it('shows which microphone is recording', async () => {
+    const user = userEvent.setup()
+    await renderWhisper()
+    await user.click(startButton())
+    expect(await screen.findByTestId('mic-device')).toHaveTextContent('Logitech USB Webcam Mic')
+  })
+
+  it('does not upload an empty recording and names the microphone in the error', async () => {
+    const user = userEvent.setup()
+    const recorder = new FakeRecorder()
+    recorder.emptyAudio = true
+    recorder.deviceLabel = 'WH-CH720N'
+    const { whisper } = await renderWhisper({ recorder })
+    await user.click(startButton())
+    await user.click(await screen.findByRole('button', { name: /Διακοπή ηχογράφησης/ }))
+    const err = await screen.findByTestId('stt-error')
+    expect(err).toHaveTextContent('Δεν καταγράφηκε ήχος')
+    expect(err).toHaveTextContent('WH-CH720N')
+    expect(whisper.calls).toHaveLength(0)
+    await waitFor(() => expect(screen.getByTestId('alert')).toHaveTextContent('Δεν καταγράφηκε ήχος'))
+    expect(startButton()).toBeEnabled()
+  })
+
+  it('stops and transcribes what it has when the microphone disconnects mid-recording', async () => {
+    const user = userEvent.setup()
+    const { recorder, whisper } = await renderWhisper()
+    await user.click(startButton())
+    await screen.findByText('Ηχογράφηση σε εξέλιξη')
+    act(() => recorder.endTrack())
+    await waitFor(() => expect(whisper.calls).toHaveLength(1))
+    expect(recorder.active).toBe(0)
+    await waitFor(() => expect(screen.getByTestId('alert')).toHaveTextContent('Το μικρόφωνο αποσυνδέθηκε'))
+    await act(async () => whisper.respond('Γεια'))
+    expect(transcriptBox()).toHaveValue('Γεια')
+  })
+
   it('reports a server failure during transcription and returns to idle', async () => {
     const user = userEvent.setup()
     const { whisper } = await renderWhisper()

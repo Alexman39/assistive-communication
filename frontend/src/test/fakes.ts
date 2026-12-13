@@ -172,23 +172,34 @@ export class FakeUtterance {
 /** Fake microphone recorder. */
 export class FakeRecorder implements RecorderFactory {
   startError: unknown = null
+  /** Simulates a microphone that delivers no data (e.g. a Bluetooth headset that switched profile). */
+  emptyAudio = false
+  deviceLabel = 'Logitech USB Webcam Mic'
   active = 0
   stopped = 0
   cancelled = 0
+  private current: RecordingHandle | null = null
+  /** Simulates the microphone track ending mid-recording (device unplugged or disconnected). */
+  endTrack() {
+    this.current?.onInterrupted?.()
+  }
   async start(): Promise<RecordingHandle> {
     if (this.startError) throw this.startError
     this.active++
-    return {
+    const handle: RecordingHandle = {
+      deviceLabel: this.deviceLabel,
       stop: async () => {
         this.active--
         this.stopped++
-        return new Blob(['fake-audio'], { type: 'audio/webm;codecs=opus' })
+        return new Blob(this.emptyAudio ? [] : ['fake-audio'], { type: 'audio/webm;codecs=opus' })
       },
       cancel: () => {
         this.active--
         this.cancelled++
       },
     }
+    this.current = handle
+    return handle
   }
 }
 

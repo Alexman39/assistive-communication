@@ -10,6 +10,8 @@ interface Props {
   secureContext: boolean
   status: RecognitionStatus
   interim: string
+  /** Microphone name while recording (Whisper engine only). */
+  device?: string
   error: string | null
   transcript: string
   onTranscriptChange: (text: string) => void
@@ -100,6 +102,11 @@ export function SttPanel(p: Props) {
           <span aria-hidden="true">{p.status === 'listening' ? '● ' : '○ '}</span>
           Κατάσταση μικροφώνου: <strong>{STATUS_TEXT[p.status]}</strong>
         </p>
+        {p.status === 'listening' && p.device && (
+          <p className="mic-device" data-testid="mic-device">
+            Μικρόφωνο: {p.device}
+          </p>
+        )}
       </div>
 
       {p.error && (

@@ -5,6 +5,10 @@
  */
 
 export interface RecordingHandle {
+  /** The OS name of the microphone in use (empty if the browser hides it). */
+  deviceLabel: string
+  /** Set by the caller; invoked if the microphone stops delivering audio mid-recording. */
+  onInterrupted?: () => void
   /** Stops recording, releases the microphone and resolves with the audio. */
   stop(): Promise<Blob>
   /** Stops and discards (e.g. on unmount). */
@@ -40,9 +44,11 @@ export function createMediaRecorderFactory(win: Window = window): RecorderFactor
         if (e.data.size > 0) chunks.push(e.data)
       }
       const release = () => stream.getTracks().forEach((t) => t.stop())
+      const track = stream.getAudioTracks()[0]
       recorder.start(250)
 
-      return {
+      const handle: RecordingHandle = {
+        deviceLabel: track?.label ?? '',
         stop: () =>
           new Promise<Blob>((resolve, reject) => {
             recorder.onstop = () => {
@@ -60,6 +66,12 @@ export function createMediaRecorderFactory(win: Window = window): RecorderFactor
           release()
         },
       }
+      // The track ends when the device disappears, e.g. a Bluetooth headset disconnects
+      // or switches profile. Only our own release() also ends it, after recording stopped.
+      track?.addEventListener('ended', () => {
+        if (recorder.state === 'recording') handle.onInterrupted?.()
+      })
+      return handle
     },
   }
 }

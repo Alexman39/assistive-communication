@@ -212,6 +212,7 @@ export default function App({ support: injected }: { support?: SpeechSupport }) 
           secureContext={support.secureContext}
           status={stt.status}
           interim={stt.interim}
+          device={engine === 'whisper' ? whisperStt.device : undefined}
           error={stt.error}
           transcript={transcript}
           onTranscriptChange={setTranscript}

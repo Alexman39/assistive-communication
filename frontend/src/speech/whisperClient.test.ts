@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { pickMimeType } from './recorder'
-import { MSG_SERVER_DOWN, SttServiceError, createWhisperClient } from './whisperClient'
+import { MSG_NO_AUDIO, MSG_SERVER_DOWN, SttServiceError, createWhisperClient } from './whisperClient'
 
 const json = (status: number, body: unknown = {}) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
@@ -40,6 +40,12 @@ describe('whisperClient', () => {
     const err = await client.transcribe(new Blob(['x']), 'el').catch((e) => e)
     expect(err).toBeInstanceOf(SttServiceError)
     expect(err.message).toMatch(msg)
+  })
+
+  it('explains an empty-audio rejection (400) instead of showing a status code', async () => {
+    const fetchImpl = vi.fn(async () => new Response('{"detail":"Empty audio upload."}', { status: 400 }))
+    const client = createWhisperClient('', fetchImpl as unknown as typeof fetch)
+    await expect(client.transcribe(new Blob(['x']), 'el-GR')).rejects.toThrow(MSG_NO_AUDIO)
   })
 
   it('lets aborts propagate unchanged', async () => {

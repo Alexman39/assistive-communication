@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { describeRecognitionError } from '../speech/recognitionErrors'
 import { countWords, metrics, now } from '../speech/metrics'
 import type { RecorderFactory, RecordingHandle } from '../speech/recorder'
-import { SttServiceError, type WhisperClient } from '../speech/whisperClient'
+import { MSG_NO_AUDIO, SttServiceError, type WhisperClient } from '../speech/whisperClient'
 import type { Announce } from './useAnnouncer'
 import type { RecognitionStatus } from './useSpeechRecognition'
 
@@ -34,6 +34,7 @@ function microphoneError(err: unknown): string {
 export function useWhisperRecognition({ recorder, client, lang, announce, onFinal }: Options) {
   const [status, setStatus] = useState<RecognitionStatus>('idle')
   const [error, setError] = useState<string | null>(null)
+  const [device, setDevice] = useState('')
   const handle = useRef<RecordingHandle | null>(null)
   const abort = useRef<AbortController | null>(null)
   const capTimer = useRef<number | null>(null)
@@ -65,6 +66,12 @@ export function useWhisperRecognition({ recorder, client, lang, announce, onFina
       fail(microphoneError(err))
       return
     }
+    const h = handle.current
+    setDevice(h.deviceLabel)
+    h.onInterrupted = () => {
+      announce('Το μικρόφωνο αποσυνδέθηκε· η ηχογράφηση σταμάτησε.', 'assertive')
+      stopRef.current()
+    }
     setStatus('listening')
     announce('Η ηχογράφηση ξεκίνησε. Μιλήστε και πατήστε «Διακοπή» όταν τελειώσετε.')
     capTimer.current = window.setTimeout(() => {
@@ -83,6 +90,11 @@ export function useWhisperRecognition({ recorder, client, lang, announce, onFina
     announce('Μετατροπή της ομιλίας σε κείμενο…')
     try {
       const audio = await h.stop()
+      if (audio.size === 0) {
+        const name = h.deviceLabel ? ` (μικρόφωνο: «${h.deviceLabel}»)` : ''
+        fail(MSG_NO_AUDIO.replace('από το μικρόφωνο.', `από το μικρόφωνο${name}.`))
+        return
+      }
       abort.current = new AbortController()
       const result = await client.transcribe(audio, lang, abort.current.signal)
       const text = result.text.trim()
@@ -131,6 +143,7 @@ export function useWhisperRecognition({ recorder, client, lang, announce, onFina
     status,
     interim: '',
     error,
+    device,
     start: () => void start(),
     stop: () => void stop(),
     supported: Boolean(recorder),
