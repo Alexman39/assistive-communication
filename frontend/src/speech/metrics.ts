@@ -6,6 +6,8 @@
  *  - stt.latencyFromSpeechEndMs: recognizer `speechend` event -> final result
  *    received. Proxy for "end of audio capture -> transcription available".
  *  - stt.latencyFromStopMs: user pressed Stop -> final result received.
+ *    For Whisper this includes encoding, upload, decoding and inference
+ *    (serverProcessingMs is the inference share).
  *  - tts.latencyToStartMs: speak() called -> first utterance `start` event.
  *    Proxy for "first audible output"; the browser fires `start` when the
  *    engine begins speaking, not when sound reaches the speaker.
@@ -21,6 +23,10 @@ export type Measurement =
       words: number
       latencyFromSpeechEndMs: number | null
       latencyFromStopMs: number | null
+      /** Whisper only: model inference time reported by the server. */
+      serverProcessingMs?: number
+      /** Whisper only: decoded length of the uploaded recording. */
+      audioDurationS?: number
     }
   | {
       kind: 'tts'

@@ -4,7 +4,8 @@ import { countWords, metrics, now } from '../speech/metrics'
 import type { RecognitionConstructor, RecognitionLike, RecognitionResultEvent } from '../speech/types'
 import type { Announce } from './useAnnouncer'
 
-export type RecognitionStatus = 'idle' | 'starting' | 'listening' | 'stopping'
+/** 'transcribing' is used by the record-then-transcribe (Whisper) engine only. */
+export type RecognitionStatus = 'idle' | 'starting' | 'listening' | 'stopping' | 'transcribing'
 
 /**
  * Consecutive recognition sessions that may end without any final result

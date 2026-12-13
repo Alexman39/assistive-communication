@@ -10,5 +10,14 @@ An accessible web app that converts speech to text and text to speech, in Greek 
 | `evaluation/` | WER tool, Greek reading prompts, results template |
 | `archive/browser-spike/` | Original single-file prototype (iteration 0), unchanged |
 
+| `backend/` | Local speech API: FastAPI + faster-whisper (speech-to-text runs on this computer) |
+
+**Quick start:** install [uv](https://docs.astral.sh/uv/) and Node.js, run `cd frontend && npm install` once, then from the repo root:
+
+```bash
+./dev.sh        # speech API on :8000 + web app on http://localhost:5173 (Chrome/Edge/Firefox)
+```
+
+The first start downloads the Whisper model (~0.5 GB for `small`).
 
 Status: vertical slice implemented and tested with simulated speech engines. Real Greek speech performance has **not** been measured yet.

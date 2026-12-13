@@ -5,10 +5,13 @@ import { TtsPanel } from './components/TtsPanel'
 import { useAnnouncer } from './hooks/useAnnouncer'
 import { useSpeechRecognition } from './hooks/useSpeechRecognition'
 import { useSpeechSynthesis } from './hooks/useSpeechSynthesis'
+import { useWhisperRecognition } from './hooks/useWhisperRecognition'
 import { detectSupport, type SpeechSupport } from './speech/support'
 import { pickVoice } from './speech/voices'
 
 type TextSize = 'normal' | 'large' | 'xlarge'
+export type SttEngineChoice = 'whisper' | 'browser'
+export type WhisperHealthState = { state: 'checking' | 'ok' | 'down'; model?: string }
 
 const LANGUAGES = [
   { code: 'el-GR', label: 'Ελληνικά' },
@@ -44,6 +47,8 @@ export default function App({ support: injected }: { support?: SpeechSupport }) 
   const [textSize, setTextSize] = usePersistentState<TextSize>('pref.textSize', 'normal')
   const [rate, setRate] = usePersistentState('pref.rate', 1)
   const [voiceURI, setVoiceURI] = usePersistentState('pref.voice', '')
+  const [engine, setEngine] = usePersistentState<SttEngineChoice>('pref.sttEngine', 'whisper')
+  const [whisperHealth, setWhisperHealth] = useState<WhisperHealthState>({ state: 'checking' })
 
   const [transcript, setTranscript] = useState('')
   const [ttsText, setTtsText] = useState('Γεια σας! Αυτή είναι μια δοκιμή σύνθεσης ομιλίας στα ελληνικά.')
@@ -54,7 +59,37 @@ export default function App({ support: injected }: { support?: SpeechSupport }) 
     setTranscript((prev) => (prev && !/\s$/.test(prev) ? `${prev} ${text}` : prev + text))
   }, [])
 
-  const stt = useSpeechRecognition({ Recognition: support.recognition, lang, announce, onFinal: appendFinal })
+  const browserStt = useSpeechRecognition({ Recognition: support.recognition, lang, announce, onFinal: appendFinal })
+  const whisperStt = useWhisperRecognition({
+    recorder: support.recorder,
+    client: support.whisper,
+    lang,
+    announce,
+    onFinal: appendFinal,
+  })
+  const stt = engine === 'whisper' ? whisperStt : browserStt
+  const sttBusy = browserStt.status !== 'idle' || whisperStt.status !== 'idle'
+
+  // Initial state is 'checking'; user-triggered re-checks set it in their handlers.
+  const probeWhisper = useCallback(async () => {
+    try {
+      const h = await support.whisper.health()
+      setWhisperHealth({ state: 'ok', model: h.model })
+    } catch {
+      setWhisperHealth({ state: 'down' })
+    }
+  }, [support])
+
+  const checkWhisper = () => {
+    setWhisperHealth({ state: 'checking' })
+    void probeWhisper()
+  }
+
+  useEffect(() => {
+    // State is only set after the awaited network call (async), so this cannot cascade renders.
+    // eslint-disable-next-line react/set-state-in-effect
+    if (engine === 'whisper') void probeWhisper()
+  }, [engine, probeWhisper])
   const tts = useSpeechSynthesis(support.synthesis, announce)
 
   useEffect(() => {
@@ -104,7 +139,7 @@ export default function App({ support: injected }: { support?: SpeechSupport }) 
           <div className="field-row">
             <div>
               <label htmlFor="lang">Γλώσσα ομιλίας</label>
-              <select id="lang" value={lang} onChange={(e) => setLang(e.target.value)} disabled={stt.status !== 'idle'}>
+              <select id="lang" value={lang} onChange={(e) => setLang(e.target.value)} disabled={sttBusy}>
                 {LANGUAGES.map((l) => (
                   <option key={l.code} value={l.code}>
                     {l.label}
@@ -112,6 +147,32 @@ export default function App({ support: injected }: { support?: SpeechSupport }) 
                 ))}
               </select>
             </div>
+            <fieldset disabled={sttBusy}>
+              <legend>Αναγνώριση ομιλίας</legend>
+              <label className="inline-choice">
+                <input
+                  type="radio"
+                  name="stt-engine"
+                  value="whisper"
+                  checked={engine === 'whisper'}
+                  onChange={() => {
+                    setWhisperHealth({ state: 'checking' })
+                    setEngine('whisper')
+                  }}
+                />{' '}
+                Τοπικό Whisper (στον υπολογιστή)
+              </label>
+              <label className="inline-choice">
+                <input
+                  type="radio"
+                  name="stt-engine"
+                  value="browser"
+                  checked={engine === 'browser'}
+                  onChange={() => setEngine('browser')}
+                />{' '}
+                Πρόγραμμα περιήγησης
+              </label>
+            </fieldset>
             <fieldset>
               <legend>Μέγεθος κειμένου</legend>
               {(
@@ -144,6 +205,9 @@ export default function App({ support: injected }: { support?: SpeechSupport }) 
         </div>
 
         <SttPanel
+          engine={engine}
+          whisperHealth={whisperHealth}
+          onRetryWhisper={checkWhisper}
           supported={stt.supported}
           secureContext={support.secureContext}
           status={stt.status}

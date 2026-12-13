@@ -8,3 +8,4 @@ evaluation/runs/*.wav
 evaluation/runs/*.webm
 .env
 .env.*
+backend/.venv/

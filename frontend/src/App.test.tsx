@@ -4,13 +4,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { MAX_EMPTY_SESSIONS } from './hooks/useSpeechRecognition'
 import { VOICE_LOAD_TIMEOUT_MS } from './hooks/useSpeechSynthesis'
+import { MAX_RECORDING_MS } from './hooks/useWhisperRecognition'
+import { MSG_SERVER_DOWN, SttServiceError } from './speech/whisperClient'
 import { metrics } from './speech/metrics'
-import { ENGLISH_VOICE, FakeRecognition, GREEK_VOICE, FakeSynth, FakeUtterance, makeSupport } from './test/fakes'
+import { ENGLISH_VOICE, FakeRecognition, FakeRecorder, FakeWhisper, GREEK_VOICE, FakeSynth, FakeUtterance, makeSupport } from './test/fakes'
 
 beforeEach(() => {
   FakeRecognition.reset()
   metrics.clear()
   localStorage.clear()
+  // Most suites exercise the browser engine; the Whisper suite switches explicitly.
+  localStorage.setItem('pref.sttEngine', JSON.stringify('browser'))
   vi.stubGlobal('SpeechSynthesisUtterance', FakeUtterance)
 })
 afterEach(() => {
@@ -429,5 +433,137 @@ describe('sessions that end with no result and no error (Chrome 159 / Linux)', (
     act(() => FakeRecognition.last.endSilently())
     expect(FakeRecognition.last.started).toBe(true) // still listening
     expect(screen.queryByTestId('stt-error')).not.toBeInTheDocument()
+  })
+})
+
+describe('local Whisper recognition', () => {
+  const useWhisper = () => localStorage.setItem('pref.sttEngine', JSON.stringify('whisper'))
+
+  async function renderWhisper(opts: { recorder?: FakeRecorder; whisper?: FakeWhisper; synth?: FakeSynth } = {}) {
+    const recorder = opts.recorder ?? new FakeRecorder()
+    const whisper = opts.whisper ?? new FakeWhisper()
+    const utils = render(<App support={makeSupport({ recorder, whisper }, opts.synth)} />)
+    await waitFor(() => expect(startButton()).toBeEnabled())
+    return { recorder, whisper, ...utils }
+  }
+
+  beforeEach(useWhisper)
+
+  it('is the default engine on a fresh profile and explains that audio stays local', async () => {
+    localStorage.clear()
+    await renderWhisper()
+    expect(screen.getByRole('radio', { name: /Τοπικό Whisper/ })).toBeChecked()
+    expect(screen.getByText(/τοπικά στον υπολογιστή σας με το μοντέλο Whisper \(small\)/)).toBeInTheDocument()
+  })
+
+  it('records, transcribes after Stop, and appends the text', async () => {
+    const user = userEvent.setup()
+    const { recorder, whisper } = await renderWhisper()
+    await user.click(startButton())
+    expect(await screen.findByText('Ηχογράφηση σε εξέλιξη')).toBeInTheDocument()
+    expect(recorder.active).toBe(1)
+
+    await user.click(screen.getByRole('button', { name: /Διακοπή ηχογράφησης/ }))
+    expect(await screen.findByText('Μετατροπή σε κείμενο…')).toBeInTheDocument()
+    expect(recorder.active).toBe(0) // microphone released before upload
+    expect(whisper.calls[0].lang).toBe('el-GR')
+
+    await act(async () => whisper.respond('Θέλω νερό'))
+    expect(transcriptBox()).toHaveValue('Θέλω νερό')
+    await waitFor(() => expect(screen.getByTestId('status')).toHaveTextContent('Αναγνωρίστηκε: Θέλω νερό'))
+    expect(metrics.all()[0]).toMatchObject({
+      kind: 'stt',
+      engine: 'whisper-local:small',
+      serverProcessingMs: 800,
+      audioDurationS: 2.5,
+    })
+  })
+
+  it('blocks recording with instructions when the server is not running, and recovers on retry', async () => {
+    const user = userEvent.setup()
+    const whisper = new FakeWhisper()
+    whisper.healthy = false
+    render(<App support={makeSupport({ whisper })} />)
+    expect(await screen.findByTestId('whisper-down')).toHaveTextContent('uv run uvicorn app.main:app')
+    expect(startButton()).toBeDisabled()
+    whisper.healthy = true
+    await user.click(screen.getByRole('button', { name: 'Έλεγχος ξανά' }))
+    await waitFor(() => expect(startButton()).toBeEnabled())
+    expect(screen.queryByTestId('whisper-down')).not.toBeInTheDocument()
+  })
+
+  it('reports a server failure during transcription and returns to idle', async () => {
+    const user = userEvent.setup()
+    const { whisper } = await renderWhisper()
+    await user.click(startButton())
+    await user.click(await screen.findByRole('button', { name: /Διακοπή ηχογράφησης/ }))
+    await act(async () => whisper.fail(new SttServiceError('unreachable', MSG_SERVER_DOWN)))
+    expect(screen.getByTestId('stt-error')).toHaveTextContent(/δεν αποκρίνεται/)
+    await waitFor(() => expect(screen.getByTestId('alert')).toHaveTextContent(/δεν αποκρίνεται/))
+    expect(startButton()).toBeEnabled()
+  })
+
+  it('says so when the recording contained no recognisable speech', async () => {
+    const user = userEvent.setup()
+    const { whisper } = await renderWhisper()
+    await user.click(startButton())
+    await user.click(await screen.findByRole('button', { name: /Διακοπή ηχογράφησης/ }))
+    await act(async () => whisper.respond('   '))
+    expect(screen.getByTestId('stt-error')).toHaveTextContent(/Δεν αναγνωρίστηκε ομιλία/)
+    expect(transcriptBox()).toHaveValue('')
+  })
+
+  it.each([
+    ['NotAllowedError', /άδεια μικροφώνου/],
+    ['NotFoundError', /Δεν βρέθηκε μικρόφωνο/],
+    ['NotReadableError', /Δεν βρέθηκε μικρόφωνο/],
+  ])('maps microphone error %s to recovery instructions', async (name, msg) => {
+    const user = userEvent.setup()
+    const recorder = new FakeRecorder()
+    recorder.startError = new DOMException('x', name)
+    await renderWhisper({ recorder })
+    await user.click(startButton())
+    expect(await screen.findByTestId('stt-error')).toHaveTextContent(msg)
+    expect(startButton()).toBeEnabled()
+  })
+
+  it('locks language and engine while recording', async () => {
+    const user = userEvent.setup()
+    await renderWhisper()
+    await user.click(startButton())
+    await screen.findByText('Ηχογράφηση σε εξέλιξη')
+    expect(screen.getByRole('combobox', { name: 'Γλώσσα ομιλίας' })).toBeDisabled()
+    expect(screen.getByRole('radio', { name: /Πρόγραμμα περιήγησης/ })).toBeDisabled()
+  })
+
+  it('stops automatically at the maximum recording length', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      const { whisper } = await renderWhisper()
+      await user.click(startButton())
+      await screen.findByText('Ηχογράφηση σε εξέλιξη')
+      await act(async () => vi.advanceTimersByTime(MAX_RECORDING_MS))
+      await waitFor(() => expect(whisper.calls).toHaveLength(1))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('releases the microphone if the page is closed while recording', async () => {
+    const user = userEvent.setup()
+    const { recorder, unmount } = await renderWhisper()
+    await user.click(startButton())
+    await screen.findByText('Ηχογράφηση σε εξέλιξη')
+    unmount()
+    expect(recorder.cancelled).toBe(1)
+  })
+
+  it('switching to the browser engine uses Web Speech recognition', async () => {
+    const user = userEvent.setup()
+    await renderWhisper()
+    await user.click(screen.getByRole('radio', { name: /Πρόγραμμα περιήγησης/ }))
+    await user.click(startButton())
+    expect(FakeRecognition.instances).toHaveLength(1)
   })
 })

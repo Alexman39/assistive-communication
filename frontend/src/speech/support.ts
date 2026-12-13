@@ -1,4 +1,6 @@
+import { createMediaRecorderFactory, type RecorderFactory } from './recorder'
 import type { RecognitionConstructor } from './types'
+import { createWhisperClient, type WhisperClient } from './whisperClient'
 
 export interface SpeechSupport {
   /** Page served over HTTPS or localhost; required for microphone access. */
@@ -6,6 +8,10 @@ export interface SpeechSupport {
   recognition: RecognitionConstructor | null
   synthesis: SpeechSynthesis | null
   mediaDevices: boolean
+  /** Microphone recording for server-side recognition; null if unsupported. */
+  recorder: RecorderFactory | null
+  /** Local Whisper speech API (same origin, proxied by Vite in development). */
+  whisper: WhisperClient
 }
 
 type SpeechWindow = Window & {
@@ -20,5 +26,7 @@ export function detectSupport(win: Window = window): SpeechSupport {
     recognition: w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null,
     synthesis: 'speechSynthesis' in win ? win.speechSynthesis : null,
     mediaDevices: Boolean(win.navigator?.mediaDevices?.getUserMedia),
+    recorder: createMediaRecorderFactory(win),
+    whisper: createWhisperClient(),
   }
 }

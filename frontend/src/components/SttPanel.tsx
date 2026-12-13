@@ -1,7 +1,11 @@
 import { useId } from 'react'
+import type { SttEngineChoice, WhisperHealthState } from '../App'
 import type { RecognitionStatus } from '../hooks/useSpeechRecognition'
 
 interface Props {
+  engine: SttEngineChoice
+  whisperHealth: WhisperHealthState
+  onRetryWhisper: () => void
   supported: boolean
   secureContext: boolean
   status: RecognitionStatus
@@ -23,6 +27,7 @@ const STATUS_TEXT: Record<RecognitionStatus, string> = {
   starting: 'Εκκίνηση…',
   listening: 'Ηχογράφηση σε εξέλιξη',
   stopping: 'Ολοκλήρωση επεξεργασίας…',
+  transcribing: 'Μετατροπή σε κείμενο…',
 }
 
 export function SttPanel(p: Props) {
@@ -30,6 +35,9 @@ export function SttPanel(p: Props) {
   const helpId = useId()
   const active = p.status !== 'idle'
   const hasText = p.transcript.trim().length > 0
+  const whisper = p.engine === 'whisper'
+  const whisperDown = whisper && p.whisperHealth.state === 'down'
+  const canStart = p.supported && p.secureContext && !(whisper && p.whisperHealth.state !== 'ok')
 
   return (
     <section aria-labelledby="stt-heading" className="panel">
@@ -42,14 +50,29 @@ export function SttPanel(p: Props) {
       )}
       {p.secureContext && !p.supported && (
         <p className="notice notice--error">
-          Αυτό το πρόγραμμα περιήγησης δεν υποστηρίζει αναγνώριση ομιλίας (π.χ. Firefox). Χρησιμοποιήστε Chrome, Edge ή
-          Safari, ή πληκτρολογήστε το κείμενο παρακάτω. Η εκφώνηση κειμένου λειτουργεί κανονικά.
+          {whisper
+            ? 'Αυτό το πρόγραμμα περιήγησης δεν επιτρέπει ηχογράφηση από το μικρόφωνο. Πληκτρολογήστε το κείμενο παρακάτω.'
+            : 'Αυτό το πρόγραμμα περιήγησης δεν υποστηρίζει αναγνώριση ομιλίας (π.χ. Firefox). Επιλέξτε «Τοπικό Whisper» ή πληκτρολογήστε το κείμενο παρακάτω.'}{' '}
+          Η εκφώνηση κειμένου λειτουργεί κανονικά.
         </p>
+      )}
+      {whisperDown && (
+        <div className="notice notice--error" data-testid="whisper-down">
+          <p>
+            Ο τοπικός διακομιστής αναγνώρισης (Whisper) δεν εκτελείται. Εκκινήστε τον από τον φάκελο{' '}
+            <code>backend</code> με την εντολή <code>uv run uvicorn app.main:app --port 8000</code>, ή επιλέξτε
+            αναγνώριση από το πρόγραμμα περιήγησης.
+          </p>
+          <button type="button" className="btn" onClick={p.onRetryWhisper}>
+            Έλεγχος ξανά
+          </button>
+        </div>
       )}
 
       <p id={helpId} className="note">
-        Η αναγνώριση γίνεται από το πρόγραμμα περιήγησης και μπορεί να στέλνει τον ήχο σε υπηρεσία του κατασκευαστή του
-        (π.χ. Google ή Apple). Μην ηχογραφείτε ευαίσθητες πληροφορίες. Η εφαρμογή δεν αποθηκεύει ήχο.
+        {whisper
+          ? `Η αναγνώριση γίνεται τοπικά στον υπολογιστή σας με το μοντέλο Whisper${p.whisperHealth.model ? ` (${p.whisperHealth.model})` : ''}. Ο ήχος δεν αποστέλλεται σε τρίτους και δεν αποθηκεύεται. Το κείμενο εμφανίζεται μετά τη «Διακοπή».`
+          : 'Η αναγνώριση γίνεται από το πρόγραμμα περιήγησης και μπορεί να στέλνει τον ήχο σε υπηρεσία του κατασκευαστή του (π.χ. Google ή Apple). Μην ηχογραφείτε ευαίσθητες πληροφορίες. Η εφαρμογή δεν αποθηκεύει ήχο.'}
       </p>
 
       <div className="controls">
@@ -58,13 +81,18 @@ export function SttPanel(p: Props) {
             type="button"
             className="btn btn--primary"
             onClick={p.onStart}
-            disabled={!p.supported || !p.secureContext}
+            disabled={!canStart}
             aria-describedby={helpId}
           >
             <span aria-hidden="true">🎙 </span>Έναρξη ηχογράφησης
           </button>
         ) : (
-          <button type="button" className="btn btn--danger" onClick={p.onStop} disabled={p.status === 'stopping'}>
+          <button
+            type="button"
+            className="btn btn--danger"
+            onClick={p.onStop}
+            disabled={p.status === 'stopping' || p.status === 'transcribing' || p.status === 'starting'}
+          >
             <span aria-hidden="true">■ </span>Διακοπή ηχογράφησης
           </button>
         )}
@@ -80,10 +108,12 @@ export function SttPanel(p: Props) {
         </p>
       )}
 
-      <div className="interim" aria-hidden={!p.interim}>
-        <span className="interim__label">Ζωντανή απομαγνητοφώνηση (προσωρινή):</span>{' '}
-        <span data-testid="interim">{p.interim || '—'}</span>
-      </div>
+      {!whisper && (
+        <div className="interim" aria-hidden={!p.interim}>
+          <span className="interim__label">Ζωντανή απομαγνητοφώνηση (προσωρινή):</span>{' '}
+          <span data-testid="interim">{p.interim || '—'}</span>
+        </div>
+      )}
 
       <label htmlFor={transcriptId}>Αναγνωρισμένο κείμενο (μπορείτε να το διορθώσετε ή να πληκτρολογήσετε)</label>
       <textarea

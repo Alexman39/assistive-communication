@@ -6,7 +6,14 @@ import type { Page } from '@playwright/test'
  * measured separately (docs/TEST_PROTOCOL.md) because it needs a human
  * speaker and a real microphone.
  */
-export async function installSpeechFakes(page: Page, opts: { startError?: string } = {}) {
+export async function installSpeechFakes(
+  page: Page,
+  opts: { startError?: string; engine?: 'browser' | 'whisper' } = {},
+) {
+  await page.addInitScript(
+    (engine) => localStorage.setItem('pref.sttEngine', JSON.stringify(engine)),
+    opts.engine ?? 'browser',
+  )
   await page.addInitScript((startError) => {
     type Handler = ((e?: unknown) => void) | null
     const w = window as unknown as Record<string, unknown>

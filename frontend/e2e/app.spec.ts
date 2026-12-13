@@ -114,3 +114,41 @@ test('probe: real engine availability in this Chromium build (informational)', a
   console.log('ENGINE PROBE', JSON.stringify(report))
   expect(probe.secureContext).toBe(true)
 })
+
+test.describe('local Whisper engine (API mocked; real MediaRecorder + fake microphone)', () => {
+  test('records real audio, uploads it, and shows the transcript', async ({ page }) => {
+    await installSpeechFakes(page, { engine: 'whisper' })
+    let upload: { bytes: number; type: string; language: string | null } | null = null
+    await page.route('**/api/health', (r) => r.fulfill({ json: { status: 'ok', model: 'small', loaded: true } }))
+    await page.route('**/api/stt', async (r) => {
+      const body = r.request().postDataBuffer() ?? Buffer.alloc(0)
+      const text = body.toString('latin1')
+      upload = {
+        bytes: body.length,
+        type: /Content-Type: (audio\/[^\r\n]+)/.exec(text)?.[1] ?? '',
+        language: /name="language"\r\n\r\n([^\r\n]+)/.exec(text)?.[1] ?? null,
+      }
+      await r.fulfill({ json: { text: 'Καλημέρα σας', language: 'el', audio_duration_s: 1.5, processing_ms: 900, model: 'small' } })
+    })
+    await page.goto('/')
+    await page.getByRole('button', { name: /Έναρξη ηχογράφησης/ }).click()
+    await expect(page.getByText('Ηχογράφηση σε εξέλιξη')).toBeVisible()
+    await page.waitForTimeout(1500)
+    await page.getByRole('button', { name: /Διακοπή ηχογράφησης/ }).click()
+    await expect(page.getByRole('textbox', { name: /Αναγνωρισμένο κείμενο/ })).toHaveValue('Καλημέρα σας')
+    expect(upload).not.toBeNull()
+    expect(upload!.bytes).toBeGreaterThan(2000) // ~1.5 s of opus audio, not an empty blob
+    expect(upload!.type).toMatch(/^audio\/webm/)
+    expect(upload!.language).toBe('el-GR')
+  })
+
+  test('server down: instructions shown, recording blocked, no axe violations', async ({ page }) => {
+    await installSpeechFakes(page, { engine: 'whisper' })
+    await page.route('**/api/**', (r) => r.fulfill({ status: 502, body: '' }))
+    await page.goto('/')
+    await expect(page.getByTestId('whisper-down')).toBeVisible()
+    await expect(page.getByRole('button', { name: /Έναρξη ηχογράφησης/ })).toBeDisabled()
+    const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()
+    expect(results.violations.map((v) => `${v.id}: ${v.nodes.length} node(s)`)).toEqual([])
+  })
+})

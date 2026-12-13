@@ -1,5 +1,7 @@
+import type { RecorderFactory, RecordingHandle } from '../speech/recorder'
 import type { RecognitionLike, RecognitionResultEvent } from '../speech/types'
 import type { SpeechSupport } from '../speech/support'
+import type { WhisperClient, WhisperHealth, WhisperResult } from '../speech/whisperClient'
 
 /** Scriptable stand-in for (webkit)SpeechRecognition. */
 export class FakeRecognition implements RecognitionLike {
@@ -167,12 +169,62 @@ export class FakeUtterance {
   }
 }
 
+/** Fake microphone recorder. */
+export class FakeRecorder implements RecorderFactory {
+  startError: unknown = null
+  active = 0
+  stopped = 0
+  cancelled = 0
+  async start(): Promise<RecordingHandle> {
+    if (this.startError) throw this.startError
+    this.active++
+    return {
+      stop: async () => {
+        this.active--
+        this.stopped++
+        return new Blob(['fake-audio'], { type: 'audio/webm;codecs=opus' })
+      },
+      cancel: () => {
+        this.active--
+        this.cancelled++
+      },
+    }
+  }
+}
+
+/** Fake Whisper API; transcriptions resolve when the test calls `respond` or `fail`. */
+export class FakeWhisper implements WhisperClient {
+  healthy = true
+  calls: { audio: Blob; lang: string }[] = []
+  private pending: { resolve: (r: WhisperResult) => void; reject: (e: unknown) => void } | null = null
+  async health(): Promise<WhisperHealth> {
+    if (!this.healthy) throw new Error('down')
+    return { status: 'ok', model: 'small', loaded: true }
+  }
+  transcribe(audio: Blob, lang: string): Promise<WhisperResult> {
+    this.calls.push({ audio, lang })
+    return new Promise((resolve, reject) => {
+      this.pending = { resolve, reject }
+    })
+  }
+  respond(text: string) {
+    this.pending?.resolve({ text, language: 'el', audio_duration_s: 2.5, processing_ms: 800, model: 'small' })
+    this.pending = null
+  }
+  fail(err: unknown) {
+    this.pending?.reject(err)
+    this.pending = null
+  }
+}
+
 export function makeSupport(overrides: Partial<SpeechSupport> = {}, synth = new FakeSynth()): SpeechSupport {
   return {
     secureContext: true,
     recognition: FakeRecognition,
     synthesis: synth as unknown as SpeechSynthesis,
     mediaDevices: true,
+    recorder: new FakeRecorder(),
+    whisper: new FakeWhisper(),
     ...overrides,
   }
 }
