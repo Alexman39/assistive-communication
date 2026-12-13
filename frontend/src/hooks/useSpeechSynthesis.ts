@@ -11,11 +11,19 @@ export interface SpeakOptions {
 
 export type SynthesisStatus = 'idle' | 'speaking' | 'paused'
 
+/**
+ * Browsers load voices asynchronously and some never fire `voiceschanged`
+ * when there are none. After this long we treat an empty list as final,
+ * so the "no voices" warning does not flash during normal loading.
+ */
+export const VOICE_LOAD_TIMEOUT_MS = 1500
+
 /** Errors the browser raises when *we* cancel speech; not failures. */
 const SELF_INFLICTED = new Set(['interrupted', 'canceled'])
 
 export function useSpeechSynthesis(synth: SpeechSynthesis | null, announce: Announce) {
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([])
+  const [voicesReady, setVoicesReady] = useState(false)
   const [status, setStatus] = useState<SynthesisStatus>('idle')
   const [progress, setProgress] = useState<{ index: number; total: number } | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -25,10 +33,16 @@ export function useSpeechSynthesis(synth: SpeechSynthesis | null, announce: Anno
 
   useEffect(() => {
     if (!synth) return
-    const load = () => setVoices(synth.getVoices())
+    const load = () => {
+      const list = synth.getVoices()
+      setVoices(list)
+      if (list.length > 0) setVoicesReady(true)
+    }
     load()
     synth.addEventListener?.('voiceschanged', load)
+    const timer = window.setTimeout(() => setVoicesReady(true), VOICE_LOAD_TIMEOUT_MS)
     return () => {
+      window.clearTimeout(timer)
       synth.removeEventListener?.('voiceschanged', load)
       synth.cancel()
     }
@@ -144,5 +158,5 @@ export function useSpeechSynthesis(synth: SpeechSynthesis | null, announce: Anno
     announce('Συνέχιση εκφώνησης.')
   }, [synth, status, announce])
 
-  return { voices, status, progress, error, speak, stop, pause, resume, supported: Boolean(synth) }
+  return { voices, voicesReady, status, progress, error, speak, stop, pause, resume, supported: Boolean(synth) }
 }

@@ -37,6 +37,7 @@ function usePersistentState<T>(key: string, initial: T) {
 export default function App({ support: injected }: { support?: SpeechSupport }) {
   const support = useMemo(() => injected ?? detectSupport(), [injected])
   const { polite, assertive, announce } = useAnnouncer()
+  const isLinux = useMemo(() => /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent), [])
 
   // Preferences only (no personal data, no audio).
   const [lang, setLang] = usePersistentState('pref.lang', 'el-GR')
@@ -170,7 +171,10 @@ export default function App({ support: injected }: { support?: SpeechSupport }) 
           ref={ttsTextRef}
           supported={tts.supported}
           voices={tts.voices}
+          voicesReady={tts.voicesReady}
           lang={lang}
+          langLabel={LANGUAGES.find((l) => l.code === lang)?.label ?? lang}
+          isLinux={isLinux}
           voiceURI={voiceURI}
           rate={rate}
           text={ttsText}

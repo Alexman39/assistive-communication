@@ -44,6 +44,8 @@ html[data-text-size='xlarge'] { font-size: 150%; }
 
 * { box-sizing: border-box; }
 button, label, legend, p, td, .interim { overflow-wrap: break-word; hyphens: auto; }
+input[type="checkbox"] { width: 1.25rem; height: 1.25rem; margin: 0 0.4rem 0 0; accent-color: var(--primary); }
+code { font-family: ui-monospace, monospace; font-size: 0.9em; overflow-wrap: anywhere; }
 input[type="radio"] { width: 1.25rem; height: 1.25rem; margin: 0 0.4rem 0 0; accent-color: var(--primary); }
 .inline-choice { min-height: 2.75rem; }
 body { margin: 0; }

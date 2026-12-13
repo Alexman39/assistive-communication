@@ -1,11 +1,16 @@
-import { forwardRef, useId } from 'react'
+import { forwardRef, useId, useState } from 'react'
 import type { SynthesisStatus } from '../hooks/useSpeechSynthesis'
 import { sortVoices } from '../speech/voices'
 
 interface Props {
   supported: boolean
   voices: SpeechSynthesisVoice[]
+  voicesReady: boolean
   lang: string
+  /** Human-readable name of `lang`, e.g. "Ελληνικά". */
+  langLabel: string
+  /** Show Linux-specific setup help (Chrome needs --enable-speech-dispatcher). */
+  isLinux: boolean
   voiceURI: string
   rate: number
   text: string
@@ -27,8 +32,21 @@ export const TtsPanel = forwardRef<HTMLTextAreaElement, Props>(function TtsPanel
   const textId = useId()
   const voiceId = useId()
   const rateId = useId()
+  const showAllId = useId()
+  const [showAll, setShowAll] = useState(false)
   const { preferred, others } = sortVoices(p.voices, p.lang)
   const busy = p.status !== 'idle'
+  // Some platforms expose thousands of voices (espeak-ng variants on Linux: 14,805 measured),
+  // so other languages are listed only on request. A chosen voice is always kept visible.
+  const selectedOther = others.find((v) => v.voiceURI === p.voiceURI)
+  const visibleOthers = showAll ? others : selectedOther ? [selectedOther] : []
+  const linuxHint = p.isLinux && (
+    <>
+      {' '}
+      Σε Linux: εγκαταστήστε τα <code>speech-dispatcher</code> και <code>espeak-ng</code> και ανοίξτε το Chrome με την
+      παράμετρο <code>--enable-speech-dispatcher</code>.
+    </>
+  )
 
   return (
     <section aria-labelledby="tts-heading" className="panel">
@@ -37,10 +55,16 @@ export const TtsPanel = forwardRef<HTMLTextAreaElement, Props>(function TtsPanel
       {!p.supported && (
         <p className="notice notice--error">Αυτό το πρόγραμμα περιήγησης δεν υποστηρίζει σύνθεση ομιλίας.</p>
       )}
+      {p.supported && p.voicesReady && p.voices.length === 0 && (
+        <p className="notice notice--warn" data-testid="no-voices">
+          Το πρόγραμμα περιήγησης δεν βρήκε καμία φωνή σύνθεσης ομιλίας σε αυτή τη συσκευή, οπότε η εκφώνηση δεν θα
+          ακούγεται. Εγκαταστήστε φωνές από τις ρυθμίσεις ομιλίας του λειτουργικού συστήματος.{linuxHint}
+        </p>
+      )}
       {p.supported && p.voices.length > 0 && preferred.length === 0 && (
-        <p className="notice notice--warn" data-testid="no-greek-voice">
-          Δεν βρέθηκε εγκατεστημένη ελληνική φωνή σε αυτή τη συσκευή. Η εκφώνηση ελληνικού κειμένου με άλλη φωνή μπορεί
-          να είναι ακατανόητη. Εγκαταστήστε ελληνική φωνή από τις ρυθμίσεις ομιλίας του λειτουργικού συστήματος.
+        <p className="notice notice--warn" data-testid="no-lang-voice">
+          Δεν βρέθηκε εγκατεστημένη φωνή για τη γλώσσα «{p.langLabel}». Η εκφώνηση με φωνή άλλης γλώσσας μπορεί να είναι
+          ακατανόητη. Εγκαταστήστε φωνή από τις ρυθμίσεις ομιλίας του λειτουργικού συστήματος.{linuxHint}
         </p>
       )}
 
@@ -60,7 +84,7 @@ export const TtsPanel = forwardRef<HTMLTextAreaElement, Props>(function TtsPanel
           <select id={voiceId} value={p.voiceURI} onChange={(e) => p.onVoiceChange(e.target.value)} disabled={!p.supported}>
             <option value="">Αυτόματη επιλογή</option>
             {preferred.length > 0 && (
-              <optgroup label="Ελληνικές φωνές">
+              <optgroup label={`Φωνές: ${p.langLabel}`}>
                 {preferred.map((v) => (
                   <option key={v.voiceURI} value={v.voiceURI}>
                     {v.name} ({v.lang}){v.localService ? '' : ' — διαδικτυακή'}
@@ -68,9 +92,9 @@ export const TtsPanel = forwardRef<HTMLTextAreaElement, Props>(function TtsPanel
                 ))}
               </optgroup>
             )}
-            {others.length > 0 && (
+            {visibleOthers.length > 0 && (
               <optgroup label="Άλλες γλώσσες">
-                {others.map((v) => (
+                {visibleOthers.map((v) => (
                   <option key={v.voiceURI} value={v.voiceURI}>
                     {v.name} ({v.lang})
                   </option>
@@ -78,6 +102,18 @@ export const TtsPanel = forwardRef<HTMLTextAreaElement, Props>(function TtsPanel
               </optgroup>
             )}
           </select>
+          {others.length > 0 && (
+            <label htmlFor={showAllId} className="inline-choice">
+              <input
+                id={showAllId}
+                type="checkbox"
+                checked={showAll}
+                onChange={(e) => setShowAll(e.target.checked)}
+                disabled={!p.supported}
+              />{' '}
+              Εμφάνιση φωνών άλλων γλωσσών ({others.length})
+            </label>
+          )}
         </div>
         <div>
           <label htmlFor={rateId}>Ταχύτητα: {p.rate.toFixed(1)}×</label>

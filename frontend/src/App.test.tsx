@@ -3,8 +3,9 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { MAX_SILENT_RESTARTS } from './hooks/useSpeechRecognition'
+import { VOICE_LOAD_TIMEOUT_MS } from './hooks/useSpeechSynthesis'
 import { metrics } from './speech/metrics'
-import { ENGLISH_VOICE, FakeRecognition, FakeSynth, FakeUtterance, makeSupport } from './test/fakes'
+import { ENGLISH_VOICE, FakeRecognition, GREEK_VOICE, FakeSynth, FakeUtterance, makeSupport } from './test/fakes'
 
 beforeEach(() => {
   FakeRecognition.reset()
@@ -12,7 +13,10 @@ beforeEach(() => {
   localStorage.clear()
   vi.stubGlobal('SpeechSynthesisUtterance', FakeUtterance)
 })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
 
 const startButton = () => screen.getByRole('button', { name: /Έναρξη ηχογράφησης/ })
 const transcriptBox = () => screen.getByRole('textbox', { name: /Αναγνωρισμένο κείμενο/ })
@@ -220,7 +224,7 @@ describe('text-to-speech (FR-03, FR-04)', () => {
 
   it('warns when no Greek voice is installed', () => {
     render(<App support={makeSupport({}, new FakeSynth([ENGLISH_VOICE]))} />)
-    expect(screen.getByTestId('no-greek-voice')).toBeInTheDocument()
+    expect(screen.getByTestId('no-lang-voice')).toBeInTheDocument()
   })
 
   it('picks up voices that load asynchronously', () => {
@@ -296,5 +300,81 @@ describe('robustness', () => {
     await user.click(screen.getByRole('button', { name: /Αναπαραγωγή/ }))
     expect(screen.getByText(/Η εκφώνηση δεν ξεκίνησε: engine unavailable/)).toBeInTheDocument()
     expect(screen.getByTestId('tts-state')).toHaveTextContent('Ανενεργή')
+  })
+})
+
+describe('voice list (large voice sets, missing voices)', () => {
+  const manyVoices = [
+    { ...ENGLISH_VOICE },
+    { name: 'Greek', lang: 'el', voiceURI: 'espeak-el', localService: true, default: false },
+    ...Array.from({ length: 50 }, (_, i) => ({
+      name: `Other ${i}`,
+      lang: 'fr-FR',
+      voiceURI: `fr-${i}`,
+      localService: true,
+      default: false,
+    })),
+  ]
+  const voiceSelect = () => screen.getByRole('combobox', { name: 'Φωνή' })
+
+  it('lists only voices for the selected language until asked for more', async () => {
+    const user = userEvent.setup()
+    render(<App support={makeSupport({}, new FakeSynth(manyVoices))} />)
+    expect(screen.getByRole('group', { name: 'Φωνές: Ελληνικά' })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /Other 0/ })).not.toBeInTheDocument()
+    expect(voiceSelect().querySelectorAll('option')).toHaveLength(2) // auto + Greek
+
+    await user.click(screen.getByRole('checkbox', { name: 'Εμφάνιση φωνών άλλων γλωσσών (51)' }))
+    expect(screen.getByRole('option', { name: /Other 0/ })).toBeInTheDocument()
+    expect(voiceSelect().querySelectorAll('option')).toHaveLength(53)
+  })
+
+  it('keeps a previously chosen other-language voice visible and selected', () => {
+    localStorage.setItem('pref.voice', JSON.stringify('fr-7'))
+    render(<App support={makeSupport({}, new FakeSynth(manyVoices))} />)
+    expect(voiceSelect()).toHaveValue('fr-7')
+    expect(screen.queryByRole('option', { name: /Other 8/ })).not.toBeInTheDocument()
+  })
+
+  it('labels the voice group with the selected language, not always Greek', async () => {
+    const user = userEvent.setup()
+    render(<App support={makeSupport()} />)
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Γλώσσα ομιλίας' }), 'en-US')
+    expect(screen.getByRole('group', { name: 'Φωνές: Αγγλικά (ΗΠΑ)' })).toBeInTheDocument()
+  })
+
+  describe('when the browser exposes no voices', () => {
+    beforeEach(() => vi.useFakeTimers())
+    afterEach(() => vi.useRealTimers())
+
+    it('waits for loading, then warns, with a Linux hint on Linux', () => {
+      vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (X11; Linux x86_64) Chrome/159')
+      render(<App support={makeSupport({}, new FakeSynth([]))} />)
+      expect(screen.queryByTestId('no-voices')).not.toBeInTheDocument() // no flash while loading
+      act(() => vi.advanceTimersByTime(VOICE_LOAD_TIMEOUT_MS))
+      expect(screen.getByTestId('no-voices')).toHaveTextContent('--enable-speech-dispatcher')
+    })
+
+    it('omits the Linux hint elsewhere', () => {
+      vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/159')
+      render(<App support={makeSupport({}, new FakeSynth([]))} />)
+      act(() => vi.advanceTimersByTime(VOICE_LOAD_TIMEOUT_MS))
+      expect(screen.getByTestId('no-voices')).not.toHaveTextContent('speech-dispatcher')
+    })
+
+    it('treats Android as not Linux', () => {
+      vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Linux; Android 14) Chrome/159 Mobile')
+      render(<App support={makeSupport({}, new FakeSynth([]))} />)
+      act(() => vi.advanceTimersByTime(VOICE_LOAD_TIMEOUT_MS))
+      expect(screen.getByTestId('no-voices')).not.toHaveTextContent('speech-dispatcher')
+    })
+
+    it('does not warn once voices arrive', () => {
+      const synth = new FakeSynth([])
+      render(<App support={makeSupport({}, synth)} />)
+      act(() => synth.setVoices([GREEK_VOICE]))
+      act(() => vi.advanceTimersByTime(VOICE_LOAD_TIMEOUT_MS))
+      expect(screen.queryByTestId('no-voices')).not.toBeInTheDocument()
+    })
   })
 })
