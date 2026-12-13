@@ -38,6 +38,7 @@ export interface RecognitionLike {
   maxAlternatives: number
   onstart: (() => void) | null
   onend: (() => void) | null
+  onspeechstart: (() => void) | null
   onspeechend: (() => void) | null
   onresult: ((event: RecognitionResultEvent) => void) | null
   onerror: ((event: RecognitionErrorEvent) => void) | null

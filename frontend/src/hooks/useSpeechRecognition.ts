@@ -6,8 +6,17 @@ import type { Announce } from './useAnnouncer'
 
 export type RecognitionStatus = 'idle' | 'starting' | 'listening' | 'stopping'
 
-/** Consecutive silent auto-restarts allowed before we stop and tell the user. */
-export const MAX_SILENT_RESTARTS = 3
+/**
+ * Consecutive recognition sessions that may end without any final result
+ * (whether through a `no-speech` error or silently, as observed with
+ * Chrome 159 on Linux) before we stop auto-restarting and tell the user.
+ */
+export const MAX_EMPTY_SESSIONS = 3
+
+const MSG_NO_SPEECH =
+  'Η αναγνώριση σταμάτησε επειδή δεν ανιχνεύθηκε ομιλία. Ελέγξτε το μικρόφωνο και πατήστε «Έναρξη» για να συνεχίσετε.'
+const MSG_NO_TEXT =
+  'Ανιχνεύθηκε ομιλία, αλλά η υπηρεσία αναγνώρισης του προγράμματος περιήγησης δεν επέστρεψε κείμενο. Επιλέξτε τον τοπικό αναγνωριστή (Whisper) ή δοκιμάστε άλλο πρόγραμμα περιήγησης.'
 
 interface Options {
   Recognition: RecognitionConstructor | null
@@ -23,7 +32,13 @@ export function useSpeechRecognition({ Recognition, lang, announce, onFinal }: O
 
   const rec = useRef<RecognitionLike | null>(null)
   const wanted = useRef(false)
-  const silentRestarts = useRef(0)
+  /** Sessions in a row that ended without a final result. */
+  const emptySessions = useRef(0)
+  /** Per recognizer instance: did it deliver a final result? */
+  const sessionHadResult = useRef(false)
+  /** Since the user pressed Start: was speech detected, and was anything recognised? */
+  const heardSpeech = useRef(false)
+  const gotAnyResult = useRef(false)
   const speechEndAt = useRef<number | null>(null)
   const stopAt = useRef<number | null>(null)
   const lastError = useRef<string | null>(null)
@@ -46,7 +61,8 @@ export function useSpeechRecognition({ Recognition, lang, announce, onFinal }: O
       setInterim(interimText)
       const text = finalText.trim()
       if (!text) return
-      silentRestarts.current = 0
+      sessionHadResult.current = true
+      gotAnyResult.current = true
       const t = now()
       metrics.add({
         kind: 'stt',
@@ -76,6 +92,9 @@ export function useSpeechRecognition({ Recognition, lang, announce, onFinal }: O
       setStatus('listening')
     }
     r.onresult = handleResult
+    r.onspeechstart = () => {
+      heardSpeech.current = true
+    }
     r.onspeechend = () => {
       speechEndAt.current = now()
     }
@@ -87,31 +106,35 @@ export function useSpeechRecognition({ Recognition, lang, announce, onFinal }: O
         wanted.current = false
         setError(info.message)
         announce(info.message, 'assertive')
-      } else {
-        silentRestarts.current += 1
       }
+      // Non-fatal errors (no-speech) are counted in onend as an empty session.
     }
     r.onend = () => {
       setInterim('')
-      const restart = wanted.current && silentRestarts.current < MAX_SILENT_RESTARTS
-      if (restart) {
+      emptySessions.current = sessionHadResult.current ? 0 : emptySessions.current + 1
+      if (wanted.current && emptySessions.current < MAX_EMPTY_SESSIONS) {
         launchRef.current()
         return
       }
-      const silentTimeout = wanted.current
+      const gaveUp = wanted.current
       wanted.current = false
       rec.current = null
       stopAt.current = null
       setStatus('idle')
-      if (silentTimeout) {
-        const msg = 'Η αναγνώριση σταμάτησε επειδή δεν ανιχνεύθηκε ομιλία. Πατήστε «Έναρξη» για να συνεχίσετε.'
+      const fatalError = lastError.current && lastError.current !== 'aborted' && lastError.current !== 'no-speech'
+      let msg: string | null = null
+      if (fatalError) msg = null // already reported by onerror
+      else if (heardSpeech.current && !gotAnyResult.current) msg = MSG_NO_TEXT
+      else if (gaveUp) msg = MSG_NO_SPEECH
+      if (msg) {
         setError(msg)
         announce(msg, 'assertive')
-      } else if (!lastError.current || lastError.current === 'aborted') {
+      } else if (!fatalError) {
         announce('Η αναγνώριση σταμάτησε.')
       }
     }
     rec.current = r
+    sessionHadResult.current = false
     try {
       r.start()
     } catch (err) {
@@ -131,7 +154,9 @@ export function useSpeechRecognition({ Recognition, lang, announce, onFinal }: O
   const start = useCallback(() => {
     if (!Recognition || wanted.current) return
     wanted.current = true
-    silentRestarts.current = 0
+    emptySessions.current = 0
+    heardSpeech.current = false
+    gotAnyResult.current = false
     lastError.current = null
     stopAt.current = null
     speechEndAt.current = null

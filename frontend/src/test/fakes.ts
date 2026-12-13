@@ -12,6 +12,7 @@ export class FakeRecognition implements RecognitionLike {
   started = false
   onstart: (() => void) | null = null
   onend: (() => void) | null = null
+  onspeechstart: (() => void) | null = null
   onspeechend: (() => void) | null = null
   onresult: ((e: RecognitionResultEvent) => void) | null = null
   onerror: ((e: { error: string }) => void) | null = null
@@ -43,6 +44,13 @@ export class FakeRecognition implements RecognitionLike {
   emitResult(transcript: string, isFinal: boolean) {
     const result = Object.assign([{ transcript, confidence: 0.9 }], { isFinal })
     this.onresult?.({ resultIndex: 0, results: [result] as unknown as RecognitionResultEvent['results'] })
+  }
+  emitSpeechStart() {
+    this.onspeechstart?.()
+  }
+  /** Session ends on its own, with no result and no error (observed in Chrome 159/Linux). */
+  endSilently() {
+    this.end()
   }
   emitError(error: string) {
     this.onerror?.({ error })

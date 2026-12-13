@@ -2,7 +2,7 @@ import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
-import { MAX_SILENT_RESTARTS } from './hooks/useSpeechRecognition'
+import { MAX_EMPTY_SESSIONS } from './hooks/useSpeechRecognition'
 import { VOICE_LOAD_TIMEOUT_MS } from './hooks/useSpeechSynthesis'
 import { metrics } from './speech/metrics'
 import { ENGLISH_VOICE, FakeRecognition, GREEK_VOICE, FakeSynth, FakeUtterance, makeSupport } from './test/fakes'
@@ -109,14 +109,14 @@ describe('error handling (FR-05, AT-01, AT-05)', () => {
       first.end()
     })
     expect(FakeRecognition.instances).toHaveLength(2)
-    for (let i = 1; i < MAX_SILENT_RESTARTS; i++) {
+    for (let i = 1; i < MAX_EMPTY_SESSIONS; i++) {
       const r = FakeRecognition.last
       act(() => {
         r.emitError('no-speech')
         r.end()
       })
     }
-    expect(FakeRecognition.instances).toHaveLength(MAX_SILENT_RESTARTS)
+    expect(FakeRecognition.instances).toHaveLength(MAX_EMPTY_SESSIONS)
     expect(screen.getByTestId('stt-error')).toHaveTextContent(/δεν ανιχνεύθηκε ομιλία/)
     expect(startButton()).toBeEnabled()
   })
@@ -376,5 +376,58 @@ describe('voice list (large voice sets, missing voices)', () => {
       act(() => vi.advanceTimersByTime(VOICE_LOAD_TIMEOUT_MS))
       expect(screen.queryByTestId('no-voices')).not.toBeInTheDocument()
     })
+  })
+})
+
+describe('sessions that end with no result and no error (Chrome 159 / Linux)', () => {
+  it('stops restarting after the limit instead of looping forever', async () => {
+    const user = userEvent.setup()
+    render(<App support={makeSupport()} />)
+    await startListening(user)
+    for (let i = 0; i < MAX_EMPTY_SESSIONS + 5; i++) {
+      const r = FakeRecognition.last
+      if (!r.started) break
+      act(() => r.endSilently())
+    }
+    expect(FakeRecognition.instances).toHaveLength(MAX_EMPTY_SESSIONS)
+    expect(startButton()).toBeEnabled()
+    expect(screen.getByTestId('stt-error')).toHaveTextContent(/δεν ανιχνεύθηκε ομιλία/)
+  })
+
+  it('says the service returned no text when speech was detected', async () => {
+    const user = userEvent.setup()
+    render(<App support={makeSupport()} />)
+    await startListening(user)
+    for (let i = 0; i < MAX_EMPTY_SESSIONS; i++) {
+      const r = FakeRecognition.last
+      act(() => {
+        r.emitSpeechStart()
+        r.endSilently()
+      })
+    }
+    expect(screen.getByTestId('stt-error')).toHaveTextContent(/δεν επέστρεψε κείμενο/)
+    await waitFor(() => expect(screen.getByTestId('alert')).toHaveTextContent(/δεν επέστρεψε κείμενο/))
+  })
+
+  it('tells the user when they stop after speaking but nothing was recognised', async () => {
+    const user = userEvent.setup()
+    render(<App support={makeSupport()} />)
+    const rec = await startListening(user)
+    act(() => rec.emitSpeechStart())
+    await user.click(screen.getByRole('button', { name: /Διακοπή ηχογράφησης/ }))
+    expect(screen.getByTestId('stt-error')).toHaveTextContent(/δεν επέστρεψε κείμενο/)
+  })
+
+  it('a recognised result resets the empty-session count', async () => {
+    const user = userEvent.setup()
+    render(<App support={makeSupport()} />)
+    await startListening(user)
+    act(() => FakeRecognition.last.endSilently())
+    act(() => FakeRecognition.last.endSilently())
+    act(() => FakeRecognition.last.emitResult('γεια', true))
+    act(() => FakeRecognition.last.endSilently())
+    act(() => FakeRecognition.last.endSilently())
+    expect(FakeRecognition.last.started).toBe(true) // still listening
+    expect(screen.queryByTestId('stt-error')).not.toBeInTheDocument()
   })
 })
