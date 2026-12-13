@@ -1,0 +1,10 @@
+node_modules/
+dist/
+frontend/test-results/
+frontend/playwright-report/
+__pycache__/
+.pytest_cache/
+evaluation/runs/*.wav
+evaluation/runs/*.webm
+.env
+.env.*

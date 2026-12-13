@@ -1,0 +1,117 @@
+import { useId } from 'react'
+import type { RecognitionStatus } from '../hooks/useSpeechRecognition'
+
+interface Props {
+  supported: boolean
+  secureContext: boolean
+  status: RecognitionStatus
+  interim: string
+  error: string | null
+  transcript: string
+  onTranscriptChange: (text: string) => void
+  onStart: () => void
+  onStop: () => void
+  onSpeakTranscript: () => void
+  onSendToTts: () => void
+  onCopy: () => void
+  onDownload: () => void
+  onClear: () => void
+}
+
+const STATUS_TEXT: Record<RecognitionStatus, string> = {
+  idle: 'Ανενεργό',
+  starting: 'Εκκίνηση…',
+  listening: 'Ηχογράφηση σε εξέλιξη',
+  stopping: 'Ολοκλήρωση επεξεργασίας…',
+}
+
+export function SttPanel(p: Props) {
+  const transcriptId = useId()
+  const helpId = useId()
+  const active = p.status !== 'idle'
+  const hasText = p.transcript.trim().length > 0
+
+  return (
+    <section aria-labelledby="stt-heading" className="panel">
+      <h2 id="stt-heading">1. Ομιλία σε κείμενο</h2>
+
+      {!p.secureContext && (
+        <p className="notice notice--error">
+          Η σελίδα δεν φορτώθηκε με ασφαλή σύνδεση (HTTPS ή localhost), οπότε το μικρόφωνο δεν μπορεί να χρησιμοποιηθεί.
+        </p>
+      )}
+      {p.secureContext && !p.supported && (
+        <p className="notice notice--error">
+          Αυτό το πρόγραμμα περιήγησης δεν υποστηρίζει αναγνώριση ομιλίας (π.χ. Firefox). Χρησιμοποιήστε Chrome, Edge ή
+          Safari, ή πληκτρολογήστε το κείμενο παρακάτω. Η εκφώνηση κειμένου λειτουργεί κανονικά.
+        </p>
+      )}
+
+      <p id={helpId} className="note">
+        Η αναγνώριση γίνεται από το πρόγραμμα περιήγησης και μπορεί να στέλνει τον ήχο σε υπηρεσία του κατασκευαστή του
+        (π.χ. Google ή Apple). Μην ηχογραφείτε ευαίσθητες πληροφορίες. Η εφαρμογή δεν αποθηκεύει ήχο.
+      </p>
+
+      <div className="controls">
+        {!active ? (
+          <button
+            type="button"
+            className="btn btn--primary"
+            onClick={p.onStart}
+            disabled={!p.supported || !p.secureContext}
+            aria-describedby={helpId}
+          >
+            <span aria-hidden="true">🎙 </span>Έναρξη ηχογράφησης
+          </button>
+        ) : (
+          <button type="button" className="btn btn--danger" onClick={p.onStop} disabled={p.status === 'stopping'}>
+            <span aria-hidden="true">■ </span>Διακοπή ηχογράφησης
+          </button>
+        )}
+        <p className={`recording-state ${p.status === 'listening' ? 'recording-state--on' : ''}`}>
+          <span aria-hidden="true">{p.status === 'listening' ? '● ' : '○ '}</span>
+          Κατάσταση μικροφώνου: <strong>{STATUS_TEXT[p.status]}</strong>
+        </p>
+      </div>
+
+      {p.error && (
+        <p className="notice notice--error" data-testid="stt-error">
+          {p.error}
+        </p>
+      )}
+
+      <div className="interim" aria-hidden={!p.interim}>
+        <span className="interim__label">Ζωντανή απομαγνητοφώνηση (προσωρινή):</span>{' '}
+        <span data-testid="interim">{p.interim || '—'}</span>
+      </div>
+
+      <label htmlFor={transcriptId}>Αναγνωρισμένο κείμενο (μπορείτε να το διορθώσετε ή να πληκτρολογήσετε)</label>
+      <textarea
+        id={transcriptId}
+        className="big-text"
+        rows={6}
+        value={p.transcript}
+        onChange={(e) => p.onTranscriptChange(e.target.value)}
+        placeholder="Το κείμενο θα εμφανιστεί εδώ"
+      />
+
+      <div className="controls">
+        <button type="button" className="btn btn--primary" onClick={p.onSpeakTranscript} disabled={!hasText}>
+          Εκφώνηση αυτού του κειμένου
+        </button>
+        <button type="button" className="btn" onClick={p.onSendToTts} disabled={!hasText}>
+          Μεταφορά στο πεδίο εκφώνησης
+        </button>
+        <button type="button" className="btn" onClick={p.onCopy} disabled={!hasText}>
+          Αντιγραφή
+        </button>
+        <button type="button" className="btn" onClick={p.onDownload} disabled={!hasText}>
+          Λήψη ως αρχείο .txt
+        </button>
+        <button type="button" className="btn" onClick={p.onClear} disabled={!hasText}>
+          Καθαρισμός
+        </button>
+      </div>
+    </section>
+  )
+}

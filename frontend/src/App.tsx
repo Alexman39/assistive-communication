@@ -1,0 +1,200 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { MetricsPanel } from './components/MetricsPanel'
+import { SttPanel } from './components/SttPanel'
+import { TtsPanel } from './components/TtsPanel'
+import { useAnnouncer } from './hooks/useAnnouncer'
+import { useSpeechRecognition } from './hooks/useSpeechRecognition'
+import { useSpeechSynthesis } from './hooks/useSpeechSynthesis'
+import { detectSupport, type SpeechSupport } from './speech/support'
+import { pickVoice } from './speech/voices'
+
+type TextSize = 'normal' | 'large' | 'xlarge'
+
+const LANGUAGES = [
+  { code: 'el-GR', label: 'Ελληνικά' },
+  { code: 'en-US', label: 'Αγγλικά (ΗΠΑ)' },
+] as const
+
+function usePersistentState<T>(key: string, initial: T) {
+  const [value, setValue] = useState<T>(() => {
+    try {
+      const raw = localStorage.getItem(key)
+      return raw === null ? initial : (JSON.parse(raw) as T)
+    } catch {
+      return initial
+    }
+  })
+  useEffect(() => {
+    try {
+      localStorage.setItem(key, JSON.stringify(value))
+    } catch {
+      /* storage unavailable: preference simply isn't remembered */
+    }
+  }, [key, value])
+  return [value, setValue] as const
+}
+
+export default function App({ support: injected }: { support?: SpeechSupport }) {
+  const support = useMemo(() => injected ?? detectSupport(), [injected])
+  const { polite, assertive, announce } = useAnnouncer()
+
+  // Preferences only (no personal data, no audio).
+  const [lang, setLang] = usePersistentState('pref.lang', 'el-GR')
+  const [textSize, setTextSize] = usePersistentState<TextSize>('pref.textSize', 'normal')
+  const [rate, setRate] = usePersistentState('pref.rate', 1)
+  const [voiceURI, setVoiceURI] = usePersistentState('pref.voice', '')
+
+  const [transcript, setTranscript] = useState('')
+  const [ttsText, setTtsText] = useState('Γεια σας! Αυτή είναι μια δοκιμή σύνθεσης ομιλίας στα ελληνικά.')
+  const [lastSpoken, setLastSpoken] = useState<string | null>(null)
+  const ttsTextRef = useRef<HTMLTextAreaElement>(null)
+
+  const appendFinal = useCallback((text: string) => {
+    setTranscript((prev) => (prev && !/\s$/.test(prev) ? `${prev} ${text}` : prev + text))
+  }, [])
+
+  const stt = useSpeechRecognition({ Recognition: support.recognition, lang, announce, onFinal: appendFinal })
+  const tts = useSpeechSynthesis(support.synthesis, announce)
+
+  useEffect(() => {
+    document.documentElement.dataset.textSize = textSize
+  }, [textSize])
+
+  const speak = (text: string) => {
+    const voice = pickVoice(tts.voices, lang, voiceURI || undefined)
+    setLastSpoken(text)
+    tts.speak(text, { voiceURI: voice?.voiceURI, lang, rate })
+  }
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(transcript)
+      announce('Το κείμενο αντιγράφηκε στο πρόχειρο.')
+    } catch {
+      announce('Η αντιγραφή δεν είναι διαθέσιμη. Επιλέξτε το κείμενο και πατήστε Ctrl+C.', 'assertive')
+    }
+  }
+
+  const download = () => {
+    const url = URL.createObjectURL(new Blob([transcript], { type: 'text/plain;charset=utf-8' }))
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'apomagnitofonisi.txt'
+    a.click()
+    URL.revokeObjectURL(url)
+    announce('Η λήψη του αρχείου ξεκίνησε.')
+  }
+
+  return (
+    <>
+      <a className="skip-link" href="#main">
+        Μετάβαση στο κύριο περιεχόμενο
+      </a>
+      <header className="site-header">
+        <h1>Βοηθός επικοινωνίας: ομιλία ↔ κείμενο</h1>
+        <p className="note">Πρωτότυπο πτυχιακής εργασίας — Πάνος Γαλακτίδης</p>
+      </header>
+
+      <main id="main" tabIndex={-1}>
+        <section aria-labelledby="settings-heading" className="panel panel--compact">
+          <h2 id="settings-heading" className="visually-hidden">
+            Ρυθμίσεις
+          </h2>
+          <div className="field-row">
+            <div>
+              <label htmlFor="lang">Γλώσσα ομιλίας</label>
+              <select id="lang" value={lang} onChange={(e) => setLang(e.target.value)} disabled={stt.status !== 'idle'}>
+                {LANGUAGES.map((l) => (
+                  <option key={l.code} value={l.code}>
+                    {l.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <fieldset>
+              <legend>Μέγεθος κειμένου</legend>
+              {(
+                [
+                  ['normal', 'Κανονικό'],
+                  ['large', 'Μεγάλο'],
+                  ['xlarge', 'Πολύ μεγάλο'],
+                ] as const
+              ).map(([value, label]) => (
+                <label key={value} className="inline-choice">
+                  <input
+                    type="radio"
+                    name="text-size"
+                    value={value}
+                    checked={textSize === value}
+                    onChange={() => setTextSize(value)}
+                  />{' '}
+                  {label}
+                </label>
+              ))}
+            </fieldset>
+          </div>
+        </section>
+
+        <div role="status" aria-live="polite" aria-atomic="true" className="status" data-testid="status">
+          {polite}
+        </div>
+        <div role="alert" aria-live="assertive" aria-atomic="true" className="visually-hidden" data-testid="alert">
+          {assertive}
+        </div>
+
+        <SttPanel
+          supported={stt.supported}
+          secureContext={support.secureContext}
+          status={stt.status}
+          interim={stt.interim}
+          error={stt.error}
+          transcript={transcript}
+          onTranscriptChange={setTranscript}
+          onStart={stt.start}
+          onStop={stt.stop}
+          onSpeakTranscript={() => speak(transcript)}
+          onSendToTts={() => {
+            setTtsText(transcript)
+            ttsTextRef.current?.focus()
+            announce('Το κείμενο μεταφέρθηκε στο πεδίο εκφώνησης.')
+          }}
+          onCopy={copy}
+          onDownload={download}
+          onClear={() => {
+            setTranscript('')
+            announce('Το κείμενο διαγράφηκε.')
+          }}
+        />
+
+        <TtsPanel
+          ref={ttsTextRef}
+          supported={tts.supported}
+          voices={tts.voices}
+          lang={lang}
+          voiceURI={voiceURI}
+          rate={rate}
+          text={ttsText}
+          status={tts.status}
+          progress={tts.progress}
+          error={tts.error}
+          canRepeat={lastSpoken !== null}
+          onTextChange={setTtsText}
+          onVoiceChange={setVoiceURI}
+          onRateChange={setRate}
+          onSpeak={() => speak(ttsText)}
+          onRepeat={() => lastSpoken && speak(lastSpoken)}
+          onPause={tts.pause}
+          onResume={tts.resume}
+          onStop={tts.stop}
+        />
+
+        <MetricsPanel />
+      </main>
+
+      <footer className="site-footer note">
+        Η εφαρμογή δεν αποθηκεύει ήχο ούτε κείμενο. Αποθηκεύονται τοπικά μόνο οι ρυθμίσεις εμφάνισης και φωνής. Το
+        πρωτότυπο δεν έχει πιστοποιηθεί ως συμβατό με το WCAG 2.2.
+      </footer>
+    </>
+  )
+}

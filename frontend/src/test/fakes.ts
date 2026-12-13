@@ -1,0 +1,170 @@
+import type { RecognitionLike, RecognitionResultEvent } from '../speech/types'
+import type { SpeechSupport } from '../speech/support'
+
+/** Scriptable stand-in for (webkit)SpeechRecognition. */
+export class FakeRecognition implements RecognitionLike {
+  static instances: FakeRecognition[] = []
+  static failStartWith: Error | null = null
+  lang = ''
+  continuous = false
+  interimResults = false
+  maxAlternatives = 1
+  started = false
+  onstart: (() => void) | null = null
+  onend: (() => void) | null = null
+  onspeechend: (() => void) | null = null
+  onresult: ((e: RecognitionResultEvent) => void) | null = null
+  onerror: ((e: { error: string }) => void) | null = null
+
+  constructor() {
+    FakeRecognition.instances.push(this)
+  }
+  static get last() {
+    return FakeRecognition.instances[FakeRecognition.instances.length - 1]
+  }
+  static reset() {
+    FakeRecognition.instances = []
+    FakeRecognition.failStartWith = null
+  }
+  start() {
+    if (FakeRecognition.failStartWith) throw FakeRecognition.failStartWith
+    this.started = true
+  }
+  stop() {
+    this.end()
+  }
+  abort() {
+    this.end()
+  }
+  // --- test helpers ---
+  emitStart() {
+    this.onstart?.()
+  }
+  emitResult(transcript: string, isFinal: boolean) {
+    const result = Object.assign([{ transcript, confidence: 0.9 }], { isFinal })
+    this.onresult?.({ resultIndex: 0, results: [result] as unknown as RecognitionResultEvent['results'] })
+  }
+  emitError(error: string) {
+    this.onerror?.({ error })
+  }
+  end() {
+    if (!this.started) return
+    this.started = false
+    this.onend?.()
+  }
+}
+
+export interface FakeVoice {
+  name: string
+  lang: string
+  voiceURI: string
+  localService: boolean
+  default: boolean
+}
+
+export const GREEK_VOICE: FakeVoice = {
+  name: 'Melina',
+  lang: 'el-GR',
+  voiceURI: 'melina-el',
+  localService: true,
+  default: false,
+}
+export const ENGLISH_VOICE: FakeVoice = {
+  name: 'Samantha',
+  lang: 'en-US',
+  voiceURI: 'samantha-en',
+  localService: true,
+  default: true,
+}
+
+type Utterance = {
+  text: string
+  lang: string
+  rate: number
+  voice: FakeVoice | null
+  onstart: (() => void) | null
+  onend: (() => void) | null
+  onerror: ((e: { error: string }) => void) | null
+}
+
+/** Records utterances; tests drive start/end events explicitly. */
+export class FakeSynth {
+  voices: FakeVoice[]
+  spoken: Utterance[] = []
+  current: Utterance | null = null
+  cancelCount = 0
+  paused = false
+  private listeners = new Set<() => void>()
+
+  constructor(voices: FakeVoice[] = [GREEK_VOICE, ENGLISH_VOICE]) {
+    this.voices = voices
+  }
+  getVoices() {
+    return this.voices
+  }
+  addEventListener(_: string, l: () => void) {
+    this.listeners.add(l)
+  }
+  removeEventListener(_: string, l: () => void) {
+    this.listeners.delete(l)
+  }
+  setVoices(v: FakeVoice[]) {
+    this.voices = v
+    this.listeners.forEach((l) => l())
+  }
+  speak(u: Utterance) {
+    this.spoken.push(u)
+    this.current = u
+  }
+  cancel() {
+    this.cancelCount++
+    const u = this.current
+    this.current = null
+    u?.onerror?.({ error: 'interrupted' })
+  }
+  pause() {
+    this.paused = true
+  }
+  resume() {
+    this.paused = false
+  }
+  // --- test helpers ---
+  startCurrent() {
+    this.current?.onstart?.()
+  }
+  finishCurrent() {
+    const u = this.current
+    this.current = null
+    u?.onstart?.()
+    u?.onend?.()
+  }
+  failCurrent(error: string) {
+    const u = this.current
+    this.current = null
+    u?.onerror?.({ error })
+  }
+}
+
+/** Minimal SpeechSynthesisUtterance for jsdom, which lacks it. */
+export class FakeUtterance {
+  lang = ''
+  rate = 1
+  voice: FakeVoice | null = null
+  onstart: (() => void) | null = null
+  onend: (() => void) | null = null
+  onerror: ((e: { error: string }) => void) | null = null
+  text: string
+  constructor(text: string) {
+    this.text = text
+  }
+}
+
+export function makeSupport(overrides: Partial<SpeechSupport> = {}, synth = new FakeSynth()): SpeechSupport {
+  return {
+    secureContext: true,
+    recognition: FakeRecognition,
+    synthesis: synth as unknown as SpeechSynthesis,
+    mediaDevices: true,
+    ...overrides,
+  }
+}
