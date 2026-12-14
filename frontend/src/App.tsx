@@ -2,14 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { MetricsPanel } from './components/MetricsPanel'
 import { MicCheck } from './components/MicCheck'
 import { SttPanel } from './components/SttPanel'
-import { TtsPanel } from './components/TtsPanel'
+import { TtsPanel, type PiperState, type TtsEngineChoice } from './components/TtsPanel'
 import { useAnnouncer } from './hooks/useAnnouncer'
 import { useMicDevices } from './hooks/useMicDevices'
 import { useMicTest } from './hooks/useMicTest'
+import { usePiperSynthesis } from './hooks/usePiperSynthesis'
 import { useSpeechRecognition } from './hooks/useSpeechRecognition'
 import { useSpeechSynthesis } from './hooks/useSpeechSynthesis'
 import { useWhisperRecognition } from './hooks/useWhisperRecognition'
 import { detectSupport, type SpeechSupport } from './speech/support'
+import { primaryLanguage, type PiperVoiceInfo } from './speech/piperClient'
 import { pickVoice } from './speech/voices'
 
 type TextSize = 'normal' | 'large' | 'xlarge'
@@ -51,6 +53,10 @@ export default function App({ support: injected }: { support?: SpeechSupport }) 
   const [rate, setRate] = usePersistentState('pref.rate', 1)
   const [voiceURI, setVoiceURI] = usePersistentState('pref.voice', '')
   const [engine, setEngine] = usePersistentState<SttEngineChoice>('pref.sttEngine', 'whisper')
+  const [ttsEngine, setTtsEngine] = usePersistentState<TtsEngineChoice>('pref.ttsEngine', 'piper')
+  /** null while the server is being asked; [] if it has none or is unreachable. */
+  const [piperVoices, setPiperVoices] = useState<PiperVoiceInfo[] | null>(null)
+  const [piperDown, setPiperDown] = useState(false)
   const [micId, setMicId] = usePersistentState('pref.micDeviceId', '')
   const [whisperHealth, setWhisperHealth] = useState<WhisperHealthState>({ state: 'checking' })
 
@@ -104,14 +110,46 @@ export default function App({ support: injected }: { support?: SpeechSupport }) 
     if (engine === 'whisper') void probeWhisper()
   }, [engine, probeWhisper])
   const tts = useSpeechSynthesis(support.synthesis, announce)
+  const piperTts = usePiperSynthesis({ client: support.piper, createAudio: support.createAudio, announce })
+
+  useEffect(() => {
+    let live = true
+    support.piper.voices().then(
+      (v) => live && setPiperVoices(v),
+      () => {
+        if (!live) return
+        setPiperVoices([])
+        setPiperDown(true)
+      },
+    )
+    return () => {
+      live = false
+    }
+  }, [support])
+
+  const piperVoice = piperVoices?.find((v) => primaryLanguage(v.language) === primaryLanguage(lang)) ?? null
+  const piperState: PiperState =
+    piperVoices === null ? 'checking' : piperDown ? 'down' : piperVoice ? 'active' : 'no-lang'
+  const usePiper = ttsEngine === 'piper' && piperVoice !== null && !piperDown
+  const activeTts = usePiper ? piperTts : tts
+
+  const changeTtsEngine = (e: TtsEngineChoice) => {
+    tts.stop()
+    piperTts.stop()
+    setTtsEngine(e)
+  }
 
   useEffect(() => {
     document.documentElement.dataset.textSize = textSize
   }, [textSize])
 
   const speak = (text: string) => {
-    const voice = pickVoice(tts.voices, lang, voiceURI || undefined)
     setLastSpoken(text)
+    if (usePiper && piperVoice) {
+      piperTts.speak(text, { lang, rate, voiceId: piperVoice.id })
+      return
+    }
+    const voice = pickVoice(tts.voices, lang, voiceURI || undefined)
     tts.speak(text, { voiceURI: voice?.voiceURI, lang, rate })
   }
 
@@ -263,6 +301,10 @@ export default function App({ support: injected }: { support?: SpeechSupport }) 
 
         <TtsPanel
           ref={ttsTextRef}
+          engine={ttsEngine}
+          piperState={piperState}
+          piperVoiceId={piperVoice?.id ?? null}
+          onEngineChange={changeTtsEngine}
           supported={tts.supported}
           voices={tts.voices}
           voicesReady={tts.voicesReady}
@@ -272,18 +314,18 @@ export default function App({ support: injected }: { support?: SpeechSupport }) 
           voiceURI={voiceURI}
           rate={rate}
           text={ttsText}
-          status={tts.status}
-          progress={tts.progress}
-          error={tts.error}
+          status={activeTts.status}
+          progress={usePiper ? null : tts.progress}
+          error={activeTts.error}
           canRepeat={lastSpoken !== null}
           onTextChange={setTtsText}
           onVoiceChange={setVoiceURI}
           onRateChange={setRate}
           onSpeak={() => speak(ttsText)}
           onRepeat={() => lastSpoken && speak(lastSpoken)}
-          onPause={tts.pause}
-          onResume={tts.resume}
-          onStop={tts.stop}
+          onPause={activeTts.pause}
+          onResume={activeTts.resume}
+          onStop={activeTts.stop}
         />
 
         <MetricsPanel />

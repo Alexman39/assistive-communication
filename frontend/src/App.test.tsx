@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
@@ -7,8 +7,9 @@ import { VOICE_LOAD_TIMEOUT_MS } from './hooks/useSpeechSynthesis'
 import { MAX_RECORDING_MS, SILENCE_WARN_MS } from './hooks/useWhisperRecognition'
 import { MIC_TEST_MS } from './hooks/useMicTest'
 import { MSG_SERVER_DOWN, SttServiceError } from './speech/whisperClient'
+import { TtsServiceError } from './speech/piperClient'
 import { metrics } from './speech/metrics'
-import { ENGLISH_VOICE, FakeRecognition, FakeRecorder, FakeWhisper, GREEK_VOICE, FakeSynth, FakeUtterance, makeSupport } from './test/fakes'
+import { ENGLISH_VOICE, FakeAudio, FakePiper, FakeRecognition, FakeRecorder, FakeWhisper, GREEK_VOICE, FakeSynth, FakeUtterance, makeSupport } from './test/fakes'
 
 beforeEach(() => {
   FakeRecognition.reset()
@@ -16,6 +17,9 @@ beforeEach(() => {
   localStorage.clear()
   // Most suites exercise the browser engine; the Whisper suite switches explicitly.
   localStorage.setItem('pref.sttEngine', JSON.stringify('browser'))
+  // Likewise, most TTS suites exercise the system voices; the Piper suite switches explicitly.
+  localStorage.setItem('pref.ttsEngine', JSON.stringify('system'))
+  FakeAudio.all = []
   vi.stubGlobal('SpeechSynthesisUtterance', FakeUtterance)
 })
 afterEach(() => {
@@ -737,5 +741,140 @@ describe('microphone check (Whisper engine)', () => {
     localStorage.setItem('pref.sttEngine', JSON.stringify('browser'))
     render(<App support={makeSupport()} />)
     expect(screen.queryByRole('combobox', { name: 'Μικρόφωνο' })).not.toBeInTheDocument()
+  })
+})
+
+describe('local Piper voice (text-to-speech)', () => {
+  beforeEach(() => {
+    localStorage.setItem('pref.ttsEngine', JSON.stringify('piper'))
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:tts'), revokeObjectURL: vi.fn() }))
+  })
+
+  const playButton = () => screen.getByRole('button', { name: /Αναπαραγωγή/ })
+  const stopTts = () => within(screen.getByRole('region', { name: /Κείμενο σε ομιλία/ })).getByRole('button', { name: /Διακοπή/ })
+  const ttsState = () => screen.getByTestId('tts-state')
+
+  async function renderPiper(opts: { piper?: FakePiper; synth?: FakeSynth } = {}) {
+    const piper = opts.piper ?? new FakePiper()
+    const synth = opts.synth ?? new FakeSynth()
+    render(<App support={makeSupport({ piper }, synth)} />)
+    await screen.findByTestId('piper-active')
+    return { piper, synth }
+  }
+
+  it('is the default and speaks Greek through the local voice, announcing start and end', async () => {
+    localStorage.removeItem('pref.ttsEngine')
+    const user = userEvent.setup()
+    const { piper, synth } = await renderPiper()
+    expect(screen.getByRole('radio', { name: /Ελληνική φωνή Piper/ })).toBeChecked()
+    await user.click(playButton())
+    expect(piper.calls[0]).toMatchObject({ lang: 'el-GR', rate: 1 })
+    expect(ttsState()).toHaveTextContent('Προετοιμασία')
+    await act(async () => piper.respond())
+    expect(FakeAudio.last.src).toBe('blob:tts')
+    expect(FakeAudio.last.plays).toBe(1)
+    expect(synth.spoken).toHaveLength(0) // system voices not used
+    await waitFor(() => expect(screen.getByTestId('status')).toHaveTextContent('Η εκφώνηση ξεκίνησε'))
+    act(() => FakeAudio.last.end())
+    await waitFor(() => expect(screen.getByTestId('status')).toHaveTextContent('Η εκφώνηση ολοκληρώθηκε'))
+    expect(ttsState()).toHaveTextContent('Ανενεργή')
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:tts')
+    expect(metrics.all().at(-1)).toMatchObject({ kind: 'tts', engine: 'piper:el_GR-joy-medium', outcome: 'completed' })
+  })
+
+  it('passes the speed setting to the server', async () => {
+    localStorage.setItem('pref.rate', JSON.stringify(1.5))
+    const user = userEvent.setup()
+    const { piper } = await renderPiper()
+    await user.click(playButton())
+    expect(piper.calls[0].rate).toBe(1.5)
+  })
+
+  it('stop: cancels a pending request and stops playback', async () => {
+    const user = userEvent.setup()
+    const { piper } = await renderPiper()
+    await user.click(playButton())
+    await user.click(stopTts())
+    expect(piper.calls[0].signal?.aborted).toBe(true)
+    expect(ttsState()).toHaveTextContent('Ανενεργή')
+
+    await user.click(playButton())
+    await act(async () => piper.respond())
+    await user.click(stopTts())
+    expect(FakeAudio.last.pauses).toBe(1)
+    expect(ttsState()).toHaveTextContent('Ανενεργή')
+    await waitFor(() => expect(screen.getByTestId('status')).toHaveTextContent('Η εκφώνηση διακόπηκε'))
+  })
+
+  it('pause and resume control the audio', async () => {
+    const user = userEvent.setup()
+    const { piper } = await renderPiper()
+    await user.click(playButton())
+    await act(async () => piper.respond())
+    await user.click(screen.getByRole('button', { name: 'Παύση' }))
+    expect(FakeAudio.last.pauses).toBe(1)
+    expect(ttsState()).toHaveTextContent('Σε παύση')
+    await user.click(screen.getByRole('button', { name: 'Συνέχιση' }))
+    expect(FakeAudio.last.plays).toBe(2)
+  })
+
+  it('reports a synthesis failure assertively and returns to idle', async () => {
+    const user = userEvent.setup()
+    const { piper } = await renderPiper()
+    await user.click(playButton())
+    await act(async () => piper.fail(new TtsServiceError('Ο τοπικός διακομιστής φωνής δεν αποκρίνεται.')))
+    await waitFor(() => expect(screen.getByTestId('alert')).toHaveTextContent('δεν αποκρίνεται'))
+    expect(ttsState()).toHaveTextContent('Ανενεργή')
+  })
+
+  it('falls back to system voices, and says so, when Piper has no voice for the language', async () => {
+    localStorage.setItem('pref.lang', JSON.stringify('en-US'))
+    const user = userEvent.setup()
+    const piper = new FakePiper()
+    const synth = new FakeSynth()
+    render(<App support={makeSupport({ piper }, synth)} />)
+    expect(await screen.findByTestId('piper-unavailable')).toHaveTextContent('φωνές του συστήματος')
+    await user.click(playButton())
+    expect(piper.calls).toHaveLength(0)
+    expect(synth.spoken.length).toBeGreaterThan(0)
+  })
+
+  it('in fallback, Stop controls the system voice that is actually speaking', async () => {
+    localStorage.setItem('pref.lang', JSON.stringify('en-US'))
+    const user = userEvent.setup()
+    const synth = new FakeSynth()
+    render(<App support={makeSupport({ piper: new FakePiper() }, synth)} />)
+    await screen.findByTestId('piper-unavailable')
+    await user.click(playButton())
+    await waitFor(() => expect(ttsState()).not.toHaveTextContent('Ανενεργή'))
+    const before = synth.cancelCount
+    await user.click(stopTts())
+    expect(synth.cancelCount).toBeGreaterThan(before)
+    expect(ttsState()).toHaveTextContent('Ανενεργή')
+  })
+
+  it('falls back to system voices when the speech server is not running', async () => {
+    const piper = new FakePiper()
+    piper.down = true
+    render(<App support={makeSupport({ piper })} />)
+    expect(await screen.findByTestId('piper-unavailable')).toHaveTextContent('διακομιστής')
+  })
+
+  it('choosing system voices is remembered and uses the browser voices', async () => {
+    const user = userEvent.setup()
+    const { piper, synth } = await renderPiper()
+    await user.click(screen.getByRole('radio', { name: /Φωνές συστήματος/ }))
+    await user.click(playButton())
+    expect(piper.calls).toHaveLength(0)
+    expect(synth.spoken.length).toBeGreaterThan(0)
+    expect(JSON.parse(localStorage.getItem('pref.ttsEngine')!)).toBe('system')
+  })
+
+  it('reading recognised text aloud also uses the Piper voice', async () => {
+    const user = userEvent.setup()
+    const { piper } = await renderPiper()
+    await user.type(transcriptBox(), 'Θέλω νερό')
+    await user.click(screen.getByRole('button', { name: 'Εκφώνηση αυτού του κειμένου' }))
+    expect(piper.calls[0].text).toBe('Θέλω νερό')
   })
 })

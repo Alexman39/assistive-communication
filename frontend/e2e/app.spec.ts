@@ -169,3 +169,48 @@ test.describe('local Whisper engine (API mocked; real MediaRecorder + fake micro
     expect(results.violations.map((v) => `${v.id}: ${v.nodes.length} node(s)`)).toEqual([])
   })
 })
+
+test.describe('local Piper voice (API mocked; real <audio> playback)', () => {
+  /** 0.4 s of silence as a valid 16-bit mono WAV. */
+  function silentWav(seconds = 0.4, rate = 22050) {
+    const n = Math.round(seconds * rate)
+    const b = Buffer.alloc(44 + n * 2)
+    b.write('RIFF', 0)
+    b.writeUInt32LE(36 + n * 2, 4)
+    b.write('WAVEfmt ', 8)
+    b.writeUInt32LE(16, 16)
+    b.writeUInt16LE(1, 20)
+    b.writeUInt16LE(1, 22)
+    b.writeUInt32LE(rate, 24)
+    b.writeUInt32LE(rate * 2, 28)
+    b.writeUInt16LE(2, 32)
+    b.writeUInt16LE(16, 34)
+    b.write('data', 36)
+    b.writeUInt32LE(n * 2, 40)
+    return b
+  }
+
+  test('speaks through the local voice, finishes, and passes axe', async ({ page }) => {
+    await installSpeechFakes(page)
+    await page.addInitScript(() => localStorage.removeItem('pref.ttsEngine'))
+    let request: { text: string; language: string; rate: number } | null = null
+    await page.route('**/api/tts/voices', (r) =>
+      r.fulfill({ json: { voices: [{ id: 'el_GR-joy-medium', language: 'el-GR', quality: 'medium' }] } }),
+    )
+    await page.route('**/api/tts', async (r) => {
+      request = r.request().postDataJSON()
+      await r.fulfill({ status: 200, contentType: 'audio/wav', body: silentWav() })
+    })
+    await page.goto('/')
+    await expect(page.getByTestId('piper-active')).toContainText('el_GR-joy-medium')
+    await expect(page.getByRole('radio', { name: /Ελληνική φωνή Piper/ })).toBeChecked()
+    const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()
+    expect(results.violations.map((v) => `${v.id}: ${v.nodes.length} node(s)`)).toEqual([])
+
+    await page.getByRole('button', { name: /Αναπαραγωγή/ }).click()
+    await expect(page.getByTestId('status')).toContainText('Η εκφώνηση ολοκληρώθηκε', { timeout: 5000 })
+    await expect(page.getByTestId('tts-state')).toContainText('Ανενεργή')
+    expect(request).toMatchObject({ language: 'el-GR', rate: 1 })
+    expect(request!.text.length).toBeGreaterThan(0)
+  })
+})

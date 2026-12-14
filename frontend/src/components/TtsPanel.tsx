@@ -2,7 +2,15 @@ import { forwardRef, useId, useState } from 'react'
 import type { SynthesisStatus } from '../hooks/useSpeechSynthesis'
 import { sortVoices } from '../speech/voices'
 
+export type TtsEngineChoice = 'piper' | 'system'
+/** checking: asking the server · active: Piper will speak · no-lang: no Piper voice for this language · down: server unreachable */
+export type PiperState = 'checking' | 'active' | 'no-lang' | 'down'
+
 interface Props {
+  engine: TtsEngineChoice
+  piperState: PiperState
+  piperVoiceId: string | null
+  onEngineChange: (e: TtsEngineChoice) => void
   supported: boolean
   voices: SpeechSynthesisVoice[]
   voicesReady: boolean
@@ -36,6 +44,8 @@ export const TtsPanel = forwardRef<HTMLTextAreaElement, Props>(function TtsPanel
   const [showAll, setShowAll] = useState(false)
   const { preferred, others } = sortVoices(p.voices, p.lang)
   const busy = p.status !== 'idle'
+  const piper = p.engine === 'piper' && p.piperState === 'active'
+  const systemUsed = !piper
   // Some platforms expose thousands of voices (espeak-ng variants on Linux: 14,805 measured),
   // so other languages are listed only on request. A chosen voice is always kept visible.
   const selectedOther = others.find((v) => v.voiceURI === p.voiceURI)
@@ -52,16 +62,44 @@ export const TtsPanel = forwardRef<HTMLTextAreaElement, Props>(function TtsPanel
     <section aria-labelledby="tts-heading" className="panel">
       <h2 id="tts-heading">2. Κείμενο σε ομιλία</h2>
 
-      {!p.supported && (
+      <fieldset disabled={busy} className="engine-choice">
+        <legend>Μηχανή εκφώνησης</legend>
+        <label className="inline-choice">
+          <input type="radio" name="tts-engine" checked={p.engine === 'piper'} onChange={() => p.onEngineChange('piper')} />{' '}
+          Ελληνική φωνή Piper (τοπικά, στον υπολογιστή)
+        </label>
+        <label className="inline-choice">
+          <input type="radio" name="tts-engine" checked={p.engine === 'system'} onChange={() => p.onEngineChange('system')} />{' '}
+          Φωνές συστήματος
+        </label>
+      </fieldset>
+      {piper && (
+        <p className="note" data-testid="piper-active">
+          Φωνή: {p.piperVoiceId}. Η σύνθεση γίνεται τοπικά· το κείμενο δεν αποστέλλεται σε τρίτους.
+        </p>
+      )}
+      {p.engine === 'piper' && p.piperState === 'down' && (
+        <p className="notice notice--warn" data-testid="piper-unavailable">
+          Ο τοπικός διακομιστής φωνής δεν αποκρίνεται, οπότε χρησιμοποιούνται οι φωνές του συστήματος. Εκκινήστε τον με
+          την εντολή <code>./dev.sh</code>.
+        </p>
+      )}
+      {p.engine === 'piper' && p.piperState === 'no-lang' && (
+        <p className="notice notice--warn" data-testid="piper-unavailable">
+          Δεν υπάρχει τοπική φωνή Piper για τη γλώσσα «{p.langLabel}», οπότε χρησιμοποιούνται οι φωνές του συστήματος.
+        </p>
+      )}
+
+      {systemUsed && !p.supported && (
         <p className="notice notice--error">Αυτό το πρόγραμμα περιήγησης δεν υποστηρίζει σύνθεση ομιλίας.</p>
       )}
-      {p.supported && p.voicesReady && p.voices.length === 0 && (
+      {systemUsed && p.supported && p.voicesReady && p.voices.length === 0 && (
         <p className="notice notice--warn" data-testid="no-voices">
           Το πρόγραμμα περιήγησης δεν βρήκε καμία φωνή σύνθεσης ομιλίας σε αυτή τη συσκευή, οπότε η εκφώνηση δεν θα
           ακούγεται. Εγκαταστήστε φωνές από τις ρυθμίσεις ομιλίας του λειτουργικού συστήματος.{linuxHint}
         </p>
       )}
-      {p.supported && p.voices.length > 0 && preferred.length === 0 && (
+      {systemUsed && p.supported && p.voices.length > 0 && preferred.length === 0 && (
         <p className="notice notice--warn" data-testid="no-lang-voice">
           Δεν βρέθηκε εγκατεστημένη φωνή για τη γλώσσα «{p.langLabel}». Η εκφώνηση με φωνή άλλης γλώσσας μπορεί να είναι
           ακατανόητη. Εγκαταστήστε φωνή από τις ρυθμίσεις ομιλίας του λειτουργικού συστήματος.{linuxHint}
@@ -79,6 +117,7 @@ export const TtsPanel = forwardRef<HTMLTextAreaElement, Props>(function TtsPanel
       />
 
       <div className="field-row">
+        {systemUsed && (
         <div>
           <label htmlFor={voiceId}>Φωνή</label>
           <select id={voiceId} value={p.voiceURI} onChange={(e) => p.onVoiceChange(e.target.value)} disabled={!p.supported}>
@@ -115,6 +154,7 @@ export const TtsPanel = forwardRef<HTMLTextAreaElement, Props>(function TtsPanel
             </label>
           )}
         </div>
+        )}
         <div>
           <label htmlFor={rateId}>Ταχύτητα: {p.rate.toFixed(1)}×</label>
           <input
@@ -131,7 +171,7 @@ export const TtsPanel = forwardRef<HTMLTextAreaElement, Props>(function TtsPanel
       </div>
 
       <div className="controls">
-        <button type="button" className="btn btn--primary" onClick={p.onSpeak} disabled={!p.supported}>
+        <button type="button" className="btn btn--primary" onClick={p.onSpeak} disabled={!piper && !p.supported}>
           <span aria-hidden="true">▶ </span>Αναπαραγωγή
         </button>
         {p.status === 'paused' ? (
@@ -146,7 +186,7 @@ export const TtsPanel = forwardRef<HTMLTextAreaElement, Props>(function TtsPanel
         <button type="button" className="btn" onClick={p.onStop} disabled={!busy}>
           <span aria-hidden="true">■ </span>Διακοπή
         </button>
-        <button type="button" className="btn" onClick={p.onRepeat} disabled={!p.canRepeat || !p.supported}>
+        <button type="button" className="btn" onClick={p.onRepeat} disabled={!p.canRepeat || (!piper && !p.supported)}>
           <span aria-hidden="true">↻ </span>Επανάληψη τελευταίας
         </button>
       </div>
