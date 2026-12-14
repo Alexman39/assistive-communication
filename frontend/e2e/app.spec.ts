@@ -142,6 +142,23 @@ test.describe('local Whisper engine (API mocked; real MediaRecorder + fake micro
     expect(upload!.language).toBe('el-GR')
   })
 
+  test('microphone check with the real recorder: hears the fake mic, offers playback, no axe violations', async ({ page }) => {
+    await installSpeechFakes(page, { engine: 'whisper' })
+    await page.route('**/api/health', (r) => r.fulfill({ json: { status: 'ok', model: 'small', loaded: true } }))
+    await page.goto('/')
+    const mic = page.getByRole('combobox', { name: 'Μικρόφωνο' })
+    await expect(mic).toBeVisible()
+    await page.getByRole('button', { name: /Δοκιμή μικροφωνίου/ }).click()
+    await expect(page.getByRole('meter', { name: 'Στάθμη ήχου' })).toBeVisible()
+    // Chrome's fake device plays a periodic beep, so real Web Audio level measurement must detect it.
+    await expect(page.getByTestId('mic-test-result')).toContainText('Ο ήχος ανιχνεύθηκε', { timeout: 8000 })
+    await expect(page.getByTestId('mic-test-playback')).toHaveAttribute('src', /^blob:/)
+    // After permission, the device list shows real names.
+    await expect(mic.locator('option')).not.toHaveCount(1)
+    const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()
+    expect(results.violations.map((v) => `${v.id}: ${v.nodes.length} node(s)`)).toEqual([])
+  })
+
   test('server down: instructions shown, recording blocked, no axe violations', async ({ page }) => {
     await installSpeechFakes(page, { engine: 'whisper' })
     await page.route('**/api/**', (r) => r.fulfill({ status: 502, body: '' }))

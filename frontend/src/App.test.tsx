@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { MAX_EMPTY_SESSIONS } from './hooks/useSpeechRecognition'
 import { VOICE_LOAD_TIMEOUT_MS } from './hooks/useSpeechSynthesis'
-import { MAX_RECORDING_MS } from './hooks/useWhisperRecognition'
+import { MAX_RECORDING_MS, SILENCE_WARN_MS } from './hooks/useWhisperRecognition'
+import { MIC_TEST_MS } from './hooks/useMicTest'
 import { MSG_SERVER_DOWN, SttServiceError } from './speech/whisperClient'
 import { metrics } from './speech/metrics'
 import { ENGLISH_VOICE, FakeRecognition, FakeRecorder, FakeWhisper, GREEK_VOICE, FakeSynth, FakeUtterance, makeSupport } from './test/fakes'
@@ -601,5 +602,140 @@ describe('local Whisper recognition', () => {
     await user.click(screen.getByRole('radio', { name: /Πρόγραμμα περιήγησης/ }))
     await user.click(startButton())
     expect(FakeRecognition.instances).toHaveLength(1)
+  })
+})
+
+describe('microphone check (Whisper engine)', () => {
+  beforeEach(() => {
+    localStorage.setItem('pref.sttEngine', JSON.stringify('whisper'))
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:mic-test'), revokeObjectURL: vi.fn() }))
+  })
+
+  const micSelect = () => screen.getByRole('combobox', { name: 'Μικρόφωνο' })
+  const testButton = () => screen.getByRole('button', { name: /Δοκιμή μικροφωνίου/ })
+
+  async function renderMic(recorder = new FakeRecorder()) {
+    render(<App support={makeSupport({ recorder })} />)
+    await waitFor(() => expect(startButton()).toBeEnabled())
+    await waitFor(() => expect(micSelect()).toHaveTextContent('WH-CH720N'))
+    return recorder
+  }
+
+  async function runMicTest(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(testButton())
+    await act(async () => vi.advanceTimersByTime(MIC_TEST_MS + 200))
+  }
+
+  describe('with fake timers', () => {
+    beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }))
+    afterEach(() => vi.useRealTimers())
+
+    it('test: confirms sound was heard, names the mic, and offers playback', async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      const recorder = await renderMic()
+      await runMicTest(user)
+      const result = await screen.findByTestId('mic-test-result')
+      expect(result).toHaveTextContent('Ο ήχος ανιχνεύθηκε')
+      expect(result).toHaveTextContent('Logitech USB Webcam Mic')
+      expect(screen.getByTestId('mic-test-playback')).toHaveAttribute('src', 'blob:mic-test')
+      await waitFor(() => expect(screen.getByTestId('status')).toHaveTextContent('Ο ήχος ανιχνεύθηκε'))
+      expect(recorder.active).toBe(0) // microphone released after the test
+    })
+
+    it('test: reports silence (no sound) as a failure, assertively', async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      const recorder = new FakeRecorder()
+      recorder.levelValue = 0
+      await renderMic(recorder)
+      await runMicTest(user)
+      expect(await screen.findByTestId('mic-test-result')).toHaveTextContent('Δεν ανιχνεύθηκε ήχος')
+      await waitFor(() => expect(screen.getByTestId('alert')).toHaveTextContent('Δεν ανιχνεύθηκε ήχος'))
+      expect(screen.queryByTestId('mic-test-playback')).not.toBeInTheDocument()
+    })
+
+    it('test: an empty recording counts as no sound even if the level is unknown', async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      const recorder = new FakeRecorder()
+      recorder.levelValue = null
+      recorder.emptyAudio = true
+      await renderMic(recorder)
+      await runMicTest(user)
+      expect(await screen.findByTestId('mic-test-result')).toHaveTextContent('Δεν ανιχνεύθηκε ήχος')
+    })
+
+    it('test: recording is blocked while the test runs', async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      await renderMic()
+      await user.click(testButton())
+      await waitFor(() => expect(startButton()).toBeDisabled())
+      await act(async () => vi.advanceTimersByTime(MIC_TEST_MS + 200))
+      await waitFor(() => expect(startButton()).toBeEnabled())
+    })
+
+    it('warns during recording when no sound arrives, without stopping', async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      const recorder = new FakeRecorder()
+      recorder.levelValue = 0
+      await renderMic(recorder)
+      await user.click(startButton())
+      await screen.findByText('Ηχογράφηση σε εξέλιξη')
+      await act(async () => vi.advanceTimersByTime(SILENCE_WARN_MS + 300))
+      expect(await screen.findByTestId('stt-warning')).toHaveTextContent('Δεν ανιχνεύεται ήχος')
+      await waitFor(() => expect(screen.getByTestId('alert')).toHaveTextContent('Δεν ανιχνεύεται ήχος'))
+      expect(screen.getByText('Ηχογράφηση σε εξέλιξη')).toBeInTheDocument()
+    })
+
+    it('does not warn when sound is arriving', async () => {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      await renderMic()
+      await user.click(startButton())
+      await screen.findByText('Ηχογράφηση σε εξέλιξη')
+      await act(async () => vi.advanceTimersByTime(SILENCE_WARN_MS + 300))
+      expect(screen.queryByTestId('stt-warning')).not.toBeInTheDocument()
+      expect(screen.getByRole('meter', { name: 'Στάθμη ήχου' })).toBeInTheDocument()
+    })
+  })
+
+  it('lists microphones by name and records from the chosen one; the choice is remembered', async () => {
+    const user = userEvent.setup()
+    const recorder = await renderMic()
+    await user.selectOptions(micSelect(), 'WH-CH720N')
+    await user.click(startButton())
+    await screen.findByText('Ηχογράφηση σε εξέλιξη')
+    expect(recorder.requested).toEqual(['bt'])
+    expect(screen.getByTestId('mic-device')).toHaveTextContent('WH-CH720N')
+    expect(JSON.parse(localStorage.getItem('pref.micDeviceId')!)).toBe('bt')
+  })
+
+  it('uses the system default when the saved microphone is gone, and says so', async () => {
+    localStorage.setItem('pref.micDeviceId', JSON.stringify('unplugged'))
+    const user = userEvent.setup()
+    const recorder = await renderMic()
+    expect(micSelect()).toHaveValue('')
+    await user.click(startButton())
+    await screen.findByText('Ηχογράφηση σε εξέλιξη')
+    expect(recorder.requested).toEqual([''])
+  })
+
+  it('announces a fallback when the chosen microphone cannot be opened', async () => {
+    const user = userEvent.setup()
+    const recorder = await renderMic()
+    await user.selectOptions(micSelect(), 'WH-CH720N')
+    recorder.devices = [recorder.devices[0]] // removed after the list was shown, without an event
+    await user.click(startButton())
+    await waitFor(() => expect(screen.getByTestId('alert')).toHaveTextContent('χρησιμοποιείται το προεπιλεγμένο'))
+  })
+
+  it('refreshes the list when microphones are plugged in or removed', async () => {
+    const recorder = await renderMic()
+    act(() => recorder.changeDevices([{ deviceId: 'usb2', label: 'Rode NT-USB' }]))
+    await waitFor(() => expect(micSelect()).toHaveTextContent('Rode NT-USB'))
+    expect(micSelect()).not.toHaveTextContent('WH-CH720N')
+  })
+
+  it('is not shown for the browser engine (it always uses the system default)', async () => {
+    localStorage.setItem('pref.sttEngine', JSON.stringify('browser'))
+    render(<App support={makeSupport()} />)
+    expect(screen.queryByRole('combobox', { name: 'Μικρόφωνο' })).not.toBeInTheDocument()
   })
 })

@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { MetricsPanel } from './components/MetricsPanel'
+import { MicCheck } from './components/MicCheck'
 import { SttPanel } from './components/SttPanel'
 import { TtsPanel } from './components/TtsPanel'
 import { useAnnouncer } from './hooks/useAnnouncer'
+import { useMicDevices } from './hooks/useMicDevices'
+import { useMicTest } from './hooks/useMicTest'
 import { useSpeechRecognition } from './hooks/useSpeechRecognition'
 import { useSpeechSynthesis } from './hooks/useSpeechSynthesis'
 import { useWhisperRecognition } from './hooks/useWhisperRecognition'
@@ -48,6 +51,7 @@ export default function App({ support: injected }: { support?: SpeechSupport }) 
   const [rate, setRate] = usePersistentState('pref.rate', 1)
   const [voiceURI, setVoiceURI] = usePersistentState('pref.voice', '')
   const [engine, setEngine] = usePersistentState<SttEngineChoice>('pref.sttEngine', 'whisper')
+  const [micId, setMicId] = usePersistentState('pref.micDeviceId', '')
   const [whisperHealth, setWhisperHealth] = useState<WhisperHealthState>({ state: 'checking' })
 
   const [transcript, setTranscript] = useState('')
@@ -59,16 +63,25 @@ export default function App({ support: injected }: { support?: SpeechSupport }) 
     setTranscript((prev) => (prev && !/\s$/.test(prev) ? `${prev} ${text}` : prev + text))
   }, [])
 
+  const mics = useMicDevices(support.recorder)
+  // A saved microphone that is not plugged in now falls back to the system default.
+  const activeMic = mics.devices.some((d) => d.deviceId === micId) ? micId : ''
+  const refreshMics = mics.refresh
+  const onMicOpened = useCallback(() => void refreshMics(), [refreshMics])
+
   const browserStt = useSpeechRecognition({ Recognition: support.recognition, lang, announce, onFinal: appendFinal })
   const whisperStt = useWhisperRecognition({
     recorder: support.recorder,
     client: support.whisper,
     lang,
+    deviceId: activeMic,
     announce,
     onFinal: appendFinal,
+    onStarted: onMicOpened,
   })
+  const micTest = useMicTest({ recorder: support.recorder, deviceId: activeMic, announce, onStarted: onMicOpened })
   const stt = engine === 'whisper' ? whisperStt : browserStt
-  const sttBusy = browserStt.status !== 'idle' || whisperStt.status !== 'idle'
+  const sttBusy = browserStt.status !== 'idle' || whisperStt.status !== 'idle' || micTest.status !== 'idle'
 
   // Initial state is 'checking'; user-triggered re-checks set it in their handlers.
   const probeWhisper = useCallback(async () => {
@@ -213,6 +226,22 @@ export default function App({ support: injected }: { support?: SpeechSupport }) 
           status={stt.status}
           interim={stt.interim}
           device={engine === 'whisper' ? whisperStt.device : undefined}
+          warning={engine === 'whisper' ? whisperStt.warning : null}
+          startBlocked={micTest.status !== 'idle'}
+          micCheck={
+            engine === 'whisper' && support.recorder ? (
+              <MicCheck
+                devices={mics.devices}
+                value={activeMic}
+                onChange={setMicId}
+                busy={sttBusy}
+                testing={micTest.status === 'testing'}
+                onTest={micTest.run}
+                level={micTest.status === 'testing' ? micTest.level : whisperStt.level}
+                result={micTest.result}
+              />
+            ) : null
+          }
           error={stt.error}
           transcript={transcript}
           onTranscriptChange={setTranscript}

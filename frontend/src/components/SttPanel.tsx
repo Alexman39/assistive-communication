@@ -1,4 +1,4 @@
-import { useId } from 'react'
+import { useId, type ReactNode } from 'react'
 import type { SttEngineChoice, WhisperHealthState } from '../App'
 import type { RecognitionStatus } from '../hooks/useSpeechRecognition'
 
@@ -12,6 +12,12 @@ interface Props {
   interim: string
   /** Microphone name while recording (Whisper engine only). */
   device?: string
+  /** Non-fatal problem during recording (e.g. no sound arriving). */
+  warning?: string | null
+  /** Microphone selector and check (Whisper engine only). */
+  micCheck?: ReactNode
+  /** Another microphone task (the check) is running. */
+  startBlocked?: boolean
   error: string | null
   transcript: string
   onTranscriptChange: (text: string) => void
@@ -39,7 +45,8 @@ export function SttPanel(p: Props) {
   const hasText = p.transcript.trim().length > 0
   const whisper = p.engine === 'whisper'
   const whisperDown = whisper && p.whisperHealth.state === 'down'
-  const canStart = p.supported && p.secureContext && !(whisper && p.whisperHealth.state !== 'ok')
+  const canStart =
+    p.supported && p.secureContext && !p.startBlocked && !(whisper && p.whisperHealth.state !== 'ok')
 
   return (
     <section aria-labelledby="stt-heading" className="panel">
@@ -77,6 +84,8 @@ export function SttPanel(p: Props) {
           : 'Η αναγνώριση γίνεται από το πρόγραμμα περιήγησης και μπορεί να στέλνει τον ήχο σε υπηρεσία του κατασκευαστή του (π.χ. Google ή Apple). Μην ηχογραφείτε ευαίσθητες πληροφορίες. Η εφαρμογή δεν αποθηκεύει ήχο.'}
       </p>
 
+      {p.micCheck}
+
       <div className="controls">
         {!active ? (
           <button
@@ -109,6 +118,11 @@ export function SttPanel(p: Props) {
         )}
       </div>
 
+      {p.warning && (
+        <p className="notice notice--warn" data-testid="stt-warning">
+          {p.warning}
+        </p>
+      )}
       {p.error && (
         <p className="notice notice--error" data-testid="stt-error">
           {p.error}

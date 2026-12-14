@@ -142,3 +142,13 @@ th, td { border: 1px solid var(--border); padding: 0.3rem 0.5rem; text-align: le
 .site-footer { margin-top: 1.5rem; }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* Microphone check */
+.notice--ok { background: var(--info-bg); border-color: var(--primary); }
+.mic-check { display: grid; gap: 0.5rem; margin: 0 0 0.75rem; }
+.mic-check__row { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: end; }
+.mic-check__row > div { flex: 1 1 14rem; min-width: 0; }
+.mic-check__row select { width: 100%; }
+.mic-check__meter { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.mic-check__meter meter { flex: 1 1 10rem; height: 1.25rem; }
+.mic-check audio { width: 100%; max-width: 28rem; }

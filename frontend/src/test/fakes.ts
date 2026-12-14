@@ -1,4 +1,4 @@
-import type { RecorderFactory, RecordingHandle } from '../speech/recorder'
+import type { MicDevice, RecorderFactory, RecordingHandle } from '../speech/recorder'
 import type { RecognitionLike, RecognitionResultEvent } from '../speech/types'
 import type { SpeechSupport } from '../speech/support'
 import type { WhisperClient, WhisperHealth, WhisperResult } from '../speech/whisperClient'
@@ -175,19 +175,45 @@ export class FakeRecorder implements RecorderFactory {
   /** Simulates a microphone that delivers no data (e.g. a Bluetooth headset that switched profile). */
   emptyAudio = false
   deviceLabel = 'Logitech USB Webcam Mic'
+  /** Input level (RMS) the fake microphone reports; null = browser cannot measure. */
+  levelValue: number | null = 0.1
+  devices: MicDevice[] = [
+    { deviceId: 'cam', label: 'Logitech USB Webcam Mic' },
+    { deviceId: 'bt', label: 'WH-CH720N' },
+  ]
+  /** deviceId requested by each start() call ('' = system default). */
+  requested: string[] = []
   active = 0
   stopped = 0
   cancelled = 0
   private current: RecordingHandle | null = null
+  private listeners = new Set<() => void>()
+  async listDevices() {
+    return this.devices
+  }
+  onDevicesChanged(cb: () => void) {
+    this.listeners.add(cb)
+    return () => void this.listeners.delete(cb)
+  }
+  /** Simulates plugging in / removing a microphone. */
+  changeDevices(devices: MicDevice[]) {
+    this.devices = devices
+    this.listeners.forEach((cb) => cb())
+  }
   /** Simulates the microphone track ending mid-recording (device unplugged or disconnected). */
   endTrack() {
     this.current?.onInterrupted?.()
   }
-  async start(): Promise<RecordingHandle> {
+  async start(opts: { deviceId?: string } = {}): Promise<RecordingHandle> {
     if (this.startError) throw this.startError
+    this.requested.push(opts.deviceId ?? '')
+    const known = this.devices.find((d) => d.deviceId === opts.deviceId)
+    const usedFallback = Boolean(opts.deviceId) && !known
     this.active++
     const handle: RecordingHandle = {
-      deviceLabel: this.deviceLabel,
+      deviceLabel: known?.label ?? this.deviceLabel,
+      usedFallback,
+      level: () => this.levelValue,
       stop: async () => {
         this.active--
         this.stopped++
