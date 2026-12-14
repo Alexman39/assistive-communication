@@ -43,7 +43,7 @@ def post(client, data=b"RIFFfake", language="el-GR"):
 
 
 def test_health(client):
-    assert client.get("/api/health").json() == {"status": "ok", "engine": "faster-whisper", "model": "fake", "loaded": True}
+    assert client.get("/api/health").json() == {"status": "ok", "engine": "faster-whisper", "model": "fake", "loaded": True, "tts_voices": 0}
 
 
 def test_transcribes_and_maps_bcp47_to_whisper_code(client, fake):
