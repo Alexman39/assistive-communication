@@ -9,3 +9,4 @@ evaluation/runs/*.webm
 .env
 .env.*
 backend/.venv/
+evaluation/recordings/
