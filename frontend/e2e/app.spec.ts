@@ -87,8 +87,16 @@ test('content reflows at 320 CSS px without horizontal scrolling (WCAG 1.4.10)',
   await installSpeechFakes(page)
   await page.addInitScript(() => localStorage.setItem('pref.textSize', JSON.stringify('xlarge')))
   await page.goto('/')
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
-  expect(overflow).toBeLessThanOrEqual(0)
+  const { overflow, offenders } = await page.evaluate(() => {
+    const cw = document.documentElement.clientWidth
+    const sticksOut = (e: Element) => e.getBoundingClientRect().right > cw + 0.5
+    // Innermost elements that extend past the viewport: these are what to fix when the check fails.
+    const offenders = [...document.querySelectorAll('body *')]
+      .filter((e) => sticksOut(e) && ![...e.children].some(sticksOut))
+      .map((e) => `<${e.tagName.toLowerCase()} class="${e.getAttribute('class') ?? ''}"> "${(e.textContent ?? '').trim().slice(0, 60)}" right=${Math.round(e.getBoundingClientRect().right)}`)
+    return { overflow: document.documentElement.scrollWidth - cw, offenders }
+  })
+  expect(overflow, `elements wider than the 320 px viewport:\n${offenders.join('\n')}`).toBeLessThanOrEqual(0)
 })
 
 test('probe: real engine availability in this Chromium build (informational)', async ({ page }, testInfo) => {
