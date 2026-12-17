@@ -10,3 +10,6 @@ evaluation/runs/*.webm
 .env.*
 backend/.venv/
 evaluation/recordings/
+
+# Project documentation is kept locally only (not published)
+docs/
