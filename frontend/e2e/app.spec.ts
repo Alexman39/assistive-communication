@@ -94,6 +94,14 @@ test('content reflows at 320 CSS px without horizontal scrolling (WCAG 1.4.10)',
     const offenders = [...document.querySelectorAll('body *')]
       .filter((e) => sticksOut(e) && ![...e.children].some(sticksOut))
       .map((e) => `<${e.tagName.toLowerCase()} class="${e.getAttribute('class') ?? ''}"> "${(e.textContent ?? '').trim().slice(0, 60)}" right=${Math.round(e.getBoundingClientRect().right)}`)
+    // Text can stick out of a box that itself fits (e.g. a long word): measure text too.
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const range = document.createRange()
+      range.selectNodeContents(n)
+      const right = Math.max(0, ...[...range.getClientRects()].map((r) => r.right))
+      if (right > cw + 0.5) offenders.push(`text in <${n.parentElement?.tagName.toLowerCase()} class="${n.parentElement?.getAttribute('class') ?? ''}"> "${(n.textContent ?? '').trim().slice(0, 60)}" right=${Math.round(right)}`)
+    }
     return { overflow: document.documentElement.scrollWidth - cw, offenders }
   })
   expect(overflow, `elements wider than the 320 px viewport:\n${offenders.join('\n')}`).toBeLessThanOrEqual(0)
