@@ -138,7 +138,7 @@ async def text_to_speech(req: TtsRequest, synthesizer: Synthesizer | None = Depe
         raise HTTPException(404, "No voice for this language or voice id.")
     rate = min(2.0, max(0.5, req.rate))
     if voice.language.lower().startswith("el"):
-        # Digits, times, money and abbreviations as words: voices read them badly (TEST_RESULTS Run 7).
+        # Digits, times, money and abbreviations as words: voices read them badly.
         text = normalize_el(text)
     audio = await run_in_threadpool(synthesizer.synthesize, text, voice.id, rate)
     return Response(audio, media_type="audio/wav", headers={"Cache-Control": "no-store", "X-Voice": voice.id})

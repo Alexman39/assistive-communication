@@ -1,7 +1,7 @@
 """Greek text normalisation for text-to-speech.
 
 Piper (like most TTS voices) reads digits and abbreviations poorly: "5:30 μ.μ." came out as
-"50-30 μη-μη" (TEST_RESULTS Run 7). Whisper writes numbers as digits, so text coming from
+"50-30 μη-μη" in manual testing. Whisper writes numbers as digits, so text coming from
 speech recognition is full of them. This module rewrites them as Greek words before
 synthesis. It is deterministic and rule-based, and it does not change what the user sees.
 
@@ -207,7 +207,7 @@ def _sub_dates(text: str) -> str:
 
 def _daypart(h: int, ampm: str) -> str:
     """Everyday wording for π.μ./μ.μ. after a time: easier to say and to understand than
-    «προ/μετά μεσημβρίας», which the Greek voice also mispronounces (TEST_RESULTS Run 8)."""
+    «προ/μετά μεσημβρίας», which the Greek voice also mispronounces."""
     h12 = h % 12 or 12
     if ampm == "π":
         return "τα μεσάνυχτα" if h12 == 12 else "τα ξημερώματα" if h12 <= 4 else "το πρωί"

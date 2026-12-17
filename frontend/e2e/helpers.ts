@@ -3,7 +3,7 @@ import type { Page } from '@playwright/test'
 /**
  * Replaces the browser's speech engines with scripted fakes so the UI flow
  * can be exercised deterministically in CI. Real-engine behaviour is
- * measured separately (docs/TEST_PROTOCOL.md) because it needs a human
+ * measured separately (evaluation/) because it needs a human
  * speaker and a real microphone.
  */
 export async function installSpeechFakes(
@@ -14,6 +14,9 @@ export async function installSpeechFakes(
     (engine) => localStorage.setItem('pref.sttEngine', JSON.stringify(engine)),
     opts.engine ?? 'browser',
   )
+  // Speech output goes to the faked system voices, not the local Piper voice: otherwise the
+  // result would depend on whether a real speech service happens to be running.
+  await page.addInitScript(() => localStorage.setItem('pref.ttsEngine', JSON.stringify('system')))
   await page.addInitScript((startError) => {
     type Handler = ((e?: unknown) => void) | null
     const w = window as unknown as Record<string, unknown>

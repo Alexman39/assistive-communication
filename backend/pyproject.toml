@@ -11,7 +11,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Local neural TTS (GPL-3.0-or-later; see docs/DECISIONS.md D-16). Optional on purpose.
+# Local neural TTS (GPL-3.0-or-later). Optional on purpose.
 tts = ["piper-tts>=1.9.1"]
 
 [dependency-groups]

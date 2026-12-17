@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "If you use or refer to this software, please cite it as below."
+type: software
+title: "Assistive Communication: a web application for Greek speech-to-text and text-to-speech for people with visual or hearing impairments"
+abstract: >-
+  Prototype developed for the bachelor's thesis «Ανάπτυξη διαδικτυακής εφαρμογής για την
+  υποβοήθηση ατόμων με προβλήματα όρασης / ακοής». Speech recognition (Whisper) and a Greek
+  neural voice (Piper) run locally; the interface is designed for keyboard and screen-reader use.
+authors:
+  - family-names: Galaktidis
+    given-names: Panos
+repository-code: "https://github.com/Alexman39/assistive-communication"
+version: 0.1.0
+date-released: "2026-12-17"
+keywords:
+  - accessibility
+  - assistive technology
+  - speech recognition
+  - text to speech
+  - Greek

@@ -4,14 +4,14 @@
 #   WHISPER_MODEL=large-v3-turbo ./dev.sh     # choose another model
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
+# Machine-specific settings (model and voice folders) go in dev.local.sh, which is not committed:
+#   export WHISPER_MODEL_DIR=/path/to/whisper-models
+#   export PIPER_VOICE_DIR=/path/to/piper-voices
+[[ -f "$ROOT/dev.local.sh" ]] && source "$ROOT/dev.local.sh"
 export WHISPER_MODEL="${WHISPER_MODEL:-small}"
-# Models are large; keep them off the nearly-full /home partition when the Games drive is mounted.
-if [[ -z "${WHISPER_MODEL_DIR:-}" && -d /run/media/alex/Games ]]; then
-  export WHISPER_MODEL_DIR=/run/media/alex/Games/whisper-models
-fi
-# Optional local Greek voice (Piper). Without voices, the app uses the system voices.
-if [[ -z "${PIPER_VOICE_DIR:-}" && -d /run/media/alex/Games/piper-voices ]]; then
-  export PIPER_VOICE_DIR=/run/media/alex/Games/piper-voices
+# Optional local Greek voice (Piper): use ./voices if it exists. Without voices, the app uses the system voices.
+if [[ -z "${PIPER_VOICE_DIR:-}" && -d "$ROOT/voices" ]]; then
+  export PIPER_VOICE_DIR="$ROOT/voices"
 fi
 
 if ss -ltn 2>/dev/null | grep -q ':8000 '; then

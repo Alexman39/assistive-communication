@@ -13,7 +13,7 @@ what was compared (protocol doc 05: "Record tokenization and normalization"):
 
 Case folding maps final sigma (ς) and capital Σ to σ, so word-final sigma
 differences are not counted as errors. Numbers are NOT normalised
-("3" vs "τρία" counts as a substitution); see docs/TEST_PROTOCOL.md.
+("3" vs "τρία" counts as a substitution), so report prompts with numbers separately.
 
 Corpus WER is total errors / total reference words (not the mean of
 per-utterance WERs), the standard convention.

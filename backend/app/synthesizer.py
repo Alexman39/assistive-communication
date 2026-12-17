@@ -3,7 +3,7 @@
 Voices are Piper .onnx files with their .onnx.json config in one folder. Each voice is
 loaded on first use and kept in memory. Text is never logged or stored.
 
-Licensing (see docs/DECISIONS.md D-16): piper-tts is GPL-3.0-or-later and is an OPTIONAL
+Licensing: piper-tts is GPL-3.0-or-later and is an OPTIONAL
 dependency (`uv sync --extra tts`); each voice has its own licence (el_GR-joy-medium:
 CC BY-NC 4.0, non-commercial; el_GR-rapunzelina-low: CC0 dataset).
 """

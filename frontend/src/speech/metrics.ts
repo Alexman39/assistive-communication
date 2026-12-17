@@ -2,7 +2,7 @@
  * In-memory measurement log for the feasibility study (protocol doc 05).
  * Nothing is persisted or sent anywhere; the user can export it as JSON.
  *
- * Definitions (must match docs/TEST_PROTOCOL.md):
+ * Definitions (used by the test protocol):
  *  - stt.latencyFromSpeechEndMs: recognizer `speechend` event -> final result
  *    received. Proxy for "end of audio capture -> transcription available".
  *  - stt.latencyFromStopMs: user pressed Stop -> final result received.

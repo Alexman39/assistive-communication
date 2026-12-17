@@ -3,7 +3,7 @@
 Each evaluation prompt is synthesised by every voice and transcribed by a Whisper model
 (the "listener"); a lower WER means the speech is easier to recognise. This is a proxy for
 intelligibility, NOT for naturalness or user preference: it complements, never replaces,
-listening tests with users (docs/TEST_PROTOCOL.md).
+listening tests with users.
 
     cd backend
     uv run --with piper-tts python ../evaluation/tts_intelligibility.py

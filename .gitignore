@@ -13,3 +13,5 @@ evaluation/recordings/
 
 # Project documentation is kept locally only (not published)
 docs/
+dev.local.sh
+voices/

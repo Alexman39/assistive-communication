@@ -1,7 +1,7 @@
 """Record the evaluation prompts once, so every STT engine/model is scored on the SAME audio.
 
 Each prompt is shown, you press Enter to start and Enter to stop. Every take is checked
-for silence and length before moving on (lesson from TEST_RESULTS Run 4), and can be
+for silence and length before moving on (silent takes were a real problem), and can be
 played back or redone. Recordings are 16 kHz mono WAV (Whisper's native rate).
 
     python record_prompts.py --speaker S01                 # all prompts, resumes where you left off
@@ -10,7 +10,7 @@ played back or redone. Recordings are 16 kHz mono WAV (Whisper's native rate).
 
 Privacy: speakers are identified by CODE only (S01…), never by name. Recordings contain a
 voice, i.e. personal data: they are kept out of git (.gitignore) and must be covered by the
-speaker's consent (docs/TEST_PROTOCOL.md §0). Delete them when the study no longer needs them.
+speaker's informed consent. Delete them when the study no longer needs them.
 
 Linux/PipeWire only (uses pw-record / pw-play).
 """
