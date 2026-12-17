@@ -30,6 +30,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
+from .normalize_el import normalize_el
 from .synthesizer import PiperSynthesizer, Synthesizer, piper_available
 from .transcriber import AudioDecodeError, Transcriber, WhisperTranscriber
 
@@ -136,6 +137,9 @@ async def text_to_speech(req: TtsRequest, synthesizer: Synthesizer | None = Depe
     if voice is None:
         raise HTTPException(404, "No voice for this language or voice id.")
     rate = min(2.0, max(0.5, req.rate))
+    if voice.language.lower().startswith("el"):
+        # Digits, times, money and abbreviations as words: voices read them badly (TEST_RESULTS Run 7).
+        text = normalize_el(text)
     audio = await run_in_threadpool(synthesizer.synthesize, text, voice.id, rate)
     return Response(audio, media_type="audio/wav", headers={"Cache-Control": "no-store", "X-Voice": voice.id})
 

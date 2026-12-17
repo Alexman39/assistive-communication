@@ -130,3 +130,18 @@ def test_real_piper_greek_voice():
     dur = lambda b: (lambda w: w.getnframes() / w.getframerate())(wave.open(io.BytesIO(b)))  # noqa: E731
     assert 0.8 < dur(normal) < 5
     assert dur(fast) < dur(normal) * 0.7  # rate is honoured
+
+
+def test_greek_text_is_normalised_before_synthesis(synth):
+    client.post("/api/tts", json={"text": "Στις 5:30 μ.μ. πλήρωσα 3,50 €", "language": "el-GR"})
+    assert synth.calls[-1][0] == "Στις πέντε και μισή το απόγευμα πλήρωσα τρία ευρώ και πενήντα λεπτά"
+
+
+def test_non_greek_voice_text_is_not_greek_normalised():
+    fake = FakeSynth([VoiceInfo("en_US-test", "en-US", "medium")])
+    app.dependency_overrides[get_synthesizer] = lambda: fake
+    try:
+        client.post("/api/tts", json={"text": "At 5:30", "language": "en-US"})
+        assert fake.calls[-1][0] == "At 5:30"
+    finally:
+        app.dependency_overrides.pop(get_synthesizer, None)
